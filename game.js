@@ -2144,8 +2144,8 @@ function renderHUD() {
   ctx.fillText(ready ? "WARP READY" : "RECHARGING", 148, GAME_HEIGHT - 14);
 
   // Top-right active SAFE SIGNAL indicator panel
-  const boxW = 205;
-  const boxH = 44;
+  const boxW = 225;
+  const boxH = 54;
   const boxX = GAME_WIDTH - boxW - 10;
   const boxY = 10;
   ctx.fillStyle = "rgba(15, 23, 42, 0.78)";
@@ -2157,13 +2157,21 @@ function renderHUD() {
   ctx.textAlign = "center";
   ctx.fillStyle = safeState.color;
   ctx.font = "bold 13px monospace";
-  ctx.fillText(`SAFE: ${safeState.symbol} ${safeState.name}`, boxX + boxW / 2, boxY + 20);
-  ctx.fillStyle = "rgba(226, 232, 240, 0.75)";
+  ctx.fillText(`SAFE: ${safeState.symbol} ${safeState.name}`, boxX + boxW / 2, boxY + 19);
+  ctx.fillStyle = "rgba(226, 232, 240, 0.78)";
   ctx.font = "10px monospace";
   ctx.fillText(
     `Next: ${Math.ceil(safeRule.timer)}s  Tempo: ${getDifficultyMultiplier().toFixed(1)}x`,
     boxX + boxW / 2,
-    boxY + 35
+    boxY + 34
+  );
+  const stageMode =
+    gameState.level === 1 ? "TRAINING" : gameState.level === 2 ? "SWITCH TRIAL" : "OVERDRIVE";
+  ctx.fillStyle = gameState.level >= 3 ? "#f43f5e" : "#7dd3fc";
+  ctx.fillText(
+    `LVL ${gameState.level} · ${stageMode} (${successfulJumps}/${gameState.levelGoal})`,
+    boxX + boxW / 2,
+    boxY + 47
   );
 
   // Transient feedback banner
