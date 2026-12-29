@@ -109,6 +109,105 @@ function setupInput() {
 }
 
 // ============================================================================
+// Web Audio Sound Effects
+// ============================================================================
+let audioCtx = null;
+
+function ensureAudioContext() {
+  if (!audioCtx) {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (AudioCtx) {
+      audioCtx = new AudioCtx();
+    }
+  }
+  if (audioCtx && audioCtx.state === "suspended") {
+    audioCtx.resume().catch(() => {});
+  }
+  return audioCtx;
+}
+
+function playSafeTeleportSound() {
+  const actx = ensureAudioContext();
+  if (!actx) return;
+  const now = actx.currentTime;
+
+  // Rising harmonic warp whoosh
+  const osc = actx.createOscillator();
+  const gain = actx.createGain();
+  osc.type = "sine";
+  osc.frequency.setValueAtTime(180, now);
+  osc.frequency.exponentialRampToValueAtTime(880, now + 0.22);
+  osc.frequency.exponentialRampToValueAtTime(440, now + 0.42);
+
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.linearRampToValueAtTime(0.18, now + 0.05);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+
+  osc.connect(gain);
+  gain.connect(actx.destination);
+  osc.start(now);
+  osc.stop(now + 0.46);
+
+  // Sparkling arrival chime
+  const chime = actx.createOscillator();
+  const chimeGain = actx.createGain();
+  chime.type = "triangle";
+  chime.frequency.setValueAtTime(660, now + 0.16);
+  chime.frequency.exponentialRampToValueAtTime(1320, now + 0.34);
+
+  chimeGain.gain.setValueAtTime(0.001, now + 0.16);
+  chimeGain.gain.linearRampToValueAtTime(0.12, now + 0.2);
+  chimeGain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+
+  chime.connect(chimeGain);
+  chimeGain.connect(actx.destination);
+  chime.start(now + 0.16);
+  chime.stop(now + 0.52);
+}
+
+function playDangerSound() {
+  const actx = ensureAudioContext();
+  if (!actx) return;
+  const now = actx.currentTime;
+
+  const osc = actx.createOscillator();
+  const gain = actx.createGain();
+  osc.type = "sawtooth";
+  osc.frequency.setValueAtTime(150, now);
+  osc.frequency.exponentialRampToValueAtTime(55, now + 0.32);
+
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.linearRampToValueAtTime(0.16, now + 0.02);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+
+  osc.connect(gain);
+  gain.connect(actx.destination);
+  osc.start(now);
+  osc.stop(now + 0.36);
+}
+
+function playWarpDashSound() {
+  const actx = ensureAudioContext();
+  if (!actx) return;
+  const now = actx.currentTime;
+
+  const osc = actx.createOscillator();
+  const gain = actx.createGain();
+  osc.type = "triangle";
+  osc.frequency.setValueAtTime(520, now);
+  osc.frequency.exponentialRampToValueAtTime(220, now + 0.18);
+
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.linearRampToValueAtTime(0.1, now + 0.02);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+
+  osc.connect(gain);
+  gain.connect(actx.destination);
+  osc.start(now);
+  osc.stop(now + 0.21);
+}
+
+// ============================================================================
 // Space Environment Generators
 // ============================================================================
 function randomRange(min, max) {
@@ -439,6 +538,7 @@ function resetGame() {
     },
     particles: [],
     portals: [],
+    warpBeams: [],
     nebulae: createNebulae(),
     galaxies: createGalaxies(),
     stars: createStars(),
@@ -505,6 +605,18 @@ function spawnPortal(x, y, color) {
   });
 }
 
+function spawnWarpBeam(x1, y1, x2, y2, color) {
+  gameState.warpBeams.push({
+    x1,
+    y1,
+    x2,
+    y2,
+    color,
+    life: 0,
+    maxLife: 0.45,
+  });
+}
+
 function triggerTeleport() {
   const { player } = gameState;
   if (player.animState === "teleport-out" || player.animState === "teleport-in") return;
@@ -545,6 +657,8 @@ function triggerTeleport() {
   player.teleportCooldown = player.teleportMaxCooldown;
 
   spawnPortal(player.x, player.y, "#c084fc");
+  spawnWarpBeam(player.x, player.y, targetX, targetY, "#38bdf8");
+  playWarpDashSound();
   spawnParticles(player.x, player.y, 18, {
     minSpeed: 50,
     maxSpeed: 180,
@@ -754,6 +868,12 @@ function enterWormhole(w) {
   player.teleportTimer = player.teleportDurationOut;
 
   spawnPortal(w.x, w.y, safe ? state.color : "#f43f5e");
+  spawnWarpBeam(w.x, w.y, target.x, target.y, safe ? state.color : "#f43f5e");
+  if (safe) {
+    playSafeTeleportSound();
+  } else {
+    playDangerSound();
+  }
   spawnParticles(w.x, w.y, 18, {
     minSpeed: 50,
     maxSpeed: 180,
@@ -865,6 +985,15 @@ function update(dt) {
     portal.radius = portal.maxRadius * Math.sin(progress * Math.PI);
     if (portal.life >= portal.maxLife) {
       portals.splice(i, 1);
+    }
+  }
+
+  // Update warp energy beams
+  for (let i = gameState.warpBeams.length - 1; i >= 0; i--) {
+    const beam = gameState.warpBeams[i];
+    beam.life += dt;
+    if (beam.life >= beam.maxLife) {
+      gameState.warpBeams.splice(i, 1);
     }
   }
 
@@ -1319,6 +1448,33 @@ function renderWormholes(time) {
   }
 }
 
+function renderWarpBeams() {
+  for (const beam of gameState.warpBeams) {
+    const alpha = Math.max(0, 1 - beam.life / beam.maxLife);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    // Outer glow line
+    ctx.strokeStyle = beam.color;
+    ctx.lineWidth = 10 * alpha + 2;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(beam.x1, beam.y1);
+    ctx.lineTo(beam.x2, beam.y2);
+    ctx.stroke();
+
+    // Inner bright core
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 3 * alpha + 0.5;
+    ctx.beginPath();
+    ctx.moveTo(beam.x1, beam.y1);
+    ctx.lineTo(beam.x2, beam.y2);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+}
+
 function renderPortals() {
   for (const portal of gameState.portals) {
     if (portal.radius <= 0.5) continue;
@@ -1582,6 +1738,7 @@ function render() {
   renderShootingStars();
   renderPlanets(time, offsetX, offsetY);
   renderWormholes(time);
+  renderWarpBeams();
   renderAsteroids();
   renderPortals();
   renderParticles();
