@@ -608,37 +608,40 @@ function createEnvSwitches(level = 1) {
     {
       id: "SIGNAL",
       label: "SIGNAL",
+      active: false,
       x: 400,
       y: 300,
       radius: 15,
       color: "#fbbf24",
       glowRgba: "251, 191, 36",
       cooldown: 0,
-      maxCooldown: 6.0,
+      maxCooldown: 0.9,
       pulsePhase: 0,
     },
     {
       id: "GATE",
       label: "GATE",
+      active: true,
       x: 280,
       y: 220,
       radius: 14,
       color: "#38bdf8",
       glowRgba: "56, 189, 248",
       cooldown: 0,
-      maxCooldown: 4.0,
+      maxCooldown: 0.9,
       pulsePhase: 2.1,
     },
     {
       id: "SYNC",
       label: "SYNC",
+      active: false,
       x: 520,
       y: 380,
       radius: 14,
       color: "#a855f7",
       glowRgba: "168, 85, 247",
       cooldown: 0,
-      maxCooldown: 10.0,
+      maxCooldown: 0.9,
       pulsePhase: 4.2,
     },
   ];
@@ -1083,12 +1086,18 @@ function getDifficultyMultiplier() {
   return Math.min(2.6, 1 + (gameState.level - 1) * 0.2 + gameState.score / 1200 + gameState.streak * 0.06);
 }
 
+function isSwitchActive(id) {
+  return Boolean(gameState.envSwitches && gameState.envSwitches.some((s) => s.id === id && s.active));
+}
+
 function updateWormholes(dt) {
   const { player, wormholes, safeRule } = gameState;
-  const tempo = getDifficultyMultiplier();
+  const tempo = getDifficultyMultiplier() * (isSwitchActive("SYNC") ? 0.5 : 1);
 
-  // Periodically rotate the active safe indicator rule faster as score/streak rises
-  safeRule.timer -= dt * tempo;
+  // Periodically rotate the active safe indicator rule (unless SIGNAL lock is ON)
+  if (!isSwitchActive("SIGNAL")) {
+    safeRule.timer -= dt * tempo;
+  }
   if (safeRule.timer <= 0) {
     const safeCandidates = WORMHOLE_STATES.map((s, idx) => (!s.isWarning ? idx : -1)).filter(
       (idx) => idx >= 0 && idx !== safeRule.stateIndex
@@ -1248,8 +1257,56 @@ function checkCollisions() {
   }
 }
 
+function toggleEnvSwitch(sw) {
+  const { safeRule } = gameState;
+  sw.active = !sw.active;
+  sw.cooldown = sw.maxCooldown;
+  playWarpDashSound();
+
+  if (sw.id === "SIGNAL") {
+    showFeedback(
+      sw.active ? "SIGNAL LOCK: ON (TIMER FROZEN)" : "SIGNAL LOCK: OFF (AUTO SHIFT)",
+      sw.active ? "#fbbf24" : "#94a3b8"
+    );
+  } else if (sw.id === "GATE") {
+    gameState.barrierOpen = sw.active;
+    showFeedback(
+      sw.active ? "GATE: ON (PATHWAY OPEN)" : "GATE: OFF (PATHWAY SEALED)",
+      sw.active ? "#38bdf8" : "#f43f5e"
+    );
+  } else if (sw.id === "SYNC") {
+    showFeedback(
+      sw.active ? "SYNC: ON (SLOW PORTAL SHIFTS)" : "SYNC: OFF (NORMAL SPEED)",
+      sw.active ? "#a855f7" : "#94a3b8"
+    );
+    if (sw.active) {
+      const safeState = WORMHOLE_STATES[safeRule.stateIndex];
+      spawnParticles(sw.x, sw.y, 16, {
+        minSpeed: 50,
+        maxSpeed: 150,
+        minSize: 2,
+        maxSize: 4,
+        minLife: 0.25,
+        maxLife: 0.5,
+        colors: ["#a855f7", safeState.color, "#ffffff"],
+      });
+      return;
+    }
+  }
+
+  spawnParticles(sw.x, sw.y, 12, {
+    minSpeed: 40,
+    maxSpeed: 130,
+    minSize: 1.8,
+    maxSize: 3.6,
+    minLife: 0.2,
+    maxLife: 0.42,
+    colors: [sw.color, "#ffffff"],
+  });
+}
+
 function updateEnvSwitches(dt) {
-  const { player, envSwitches, safeRule, wormholes } = gameState;
+  const { player, envSwitches } = gameState;
   if (!envSwitches || gameState.gameOver || gameState.levelComplete) return;
 
   for (const sw of envSwitches) {
@@ -1260,65 +1317,7 @@ function updateEnvSwitches(dt) {
 
     const dist = Math.hypot(player.x - sw.x, player.y - sw.y);
     if (dist < player.radius + sw.radius) {
-      sw.cooldown = sw.maxCooldown;
-      playWarpDashSound();
-
-      if (sw.id === "SIGNAL") {
-        const safeCandidates = WORMHOLE_STATES.map((s, idx) => (!s.isWarning ? idx : -1)).filter(
-          (idx) => idx >= 0 && idx !== safeRule.stateIndex
-        );
-        safeRule.stateIndex =
-          safeCandidates[Math.floor(Math.random() * safeCandidates.length)];
-        safeRule.timer = safeRule.duration;
-        for (const w of wormholes) {
-          w.cycleTimer += 2.5;
-        }
-        gameState.score += 75;
-        const newState = WORMHOLE_STATES[safeRule.stateIndex];
-        showFeedback(`SIGNAL → ${newState.symbol} ${newState.name} (+75)`, newState.color);
-        spawnParticles(sw.x, sw.y, 16, {
-          minSpeed: 50,
-          maxSpeed: 160,
-          minSize: 2,
-          maxSize: 4,
-          minLife: 0.25,
-          maxLife: 0.5,
-          colors: [newState.color, "#ffffff", "#fbbf24"],
-        });
-      } else if (sw.id === "GATE") {
-        gameState.barrierOpen = !gameState.barrierOpen;
-        gameState.score += 50;
-        showFeedback(
-          gameState.barrierOpen ? "PATHWAY OPEN (+50)" : "PATHWAY SEALED",
-          gameState.barrierOpen ? "#38bdf8" : "#f43f5e"
-        );
-        spawnParticles(sw.x, sw.y, 14, {
-          minSpeed: 40,
-          maxSpeed: 140,
-          minSize: 2,
-          maxSize: 3.8,
-          minLife: 0.22,
-          maxLife: 0.45,
-          colors: ["#38bdf8", "#7dd3fc", "#ffffff"],
-        });
-      } else if (sw.id === "SYNC") {
-        for (const w of wormholes) {
-          w.stateIndex = safeRule.stateIndex;
-          w.cycleTimer = Math.max(w.cycleTimer, 4.5);
-        }
-        gameState.score += 50;
-        const safeState = WORMHOLE_STATES[safeRule.stateIndex];
-        showFeedback(`PORTALS SYNCED → ${safeState.symbol} (+50)`, "#a855f7");
-        spawnParticles(sw.x, sw.y, 18, {
-          minSpeed: 60,
-          maxSpeed: 170,
-          minSize: 2,
-          maxSize: 4.2,
-          minLife: 0.25,
-          maxLife: 0.5,
-          colors: ["#a855f7", safeState.color, "#ffffff"],
-        });
-      }
+      toggleEnvSwitch(sw);
     }
   }
 }
@@ -2245,25 +2244,25 @@ function renderEnvSwitches(time) {
   }
 
   for (const sw of gameState.envSwitches) {
-    const active = sw.cooldown <= 0;
-    const pulse = 1 + Math.sin(time * 5 + sw.pulsePhase) * 0.12;
+    const active = Boolean(sw.active);
+    const pulse = 1 + Math.sin(time * 5 + sw.pulsePhase) * (active ? 0.12 : 0.04);
     const r = sw.radius * pulse;
     const color = sw.color || "#fbbf24";
     const glowRgba = sw.glowRgba || "251, 191, 36";
 
     ctx.save();
     ctx.translate(sw.x, sw.y);
-    ctx.globalAlpha = active ? 0.95 : 0.32;
+    ctx.globalAlpha = active ? 0.96 : 0.5;
 
     const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, r * 2.2);
-    glow.addColorStop(0, active ? `rgba(${glowRgba}, 0.55)` : "rgba(148, 163, 184, 0.25)");
+    glow.addColorStop(0, active ? `rgba(${glowRgba}, 0.55)` : "rgba(148, 163, 184, 0.2)");
     glow.addColorStop(1, "rgba(0, 0, 0, 0)");
     ctx.fillStyle = glow;
     ctx.beginPath();
     ctx.arc(0, 0, r * 2.2, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.rotate(time * (active ? 1.8 : 0.4));
+    ctx.rotate(time * (active ? 1.8 : 0.3));
     ctx.strokeStyle = active ? color : "#64748b";
     ctx.lineWidth = 2;
     ctx.strokeRect(-r * 0.72, -r * 0.72, r * 1.44, r * 1.44);
@@ -2272,11 +2271,11 @@ function renderEnvSwitches(time) {
     ctx.arc(0, 0, 5, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.rotate(-time * (active ? 1.8 : 0.4));
+    ctx.rotate(-time * (active ? 1.8 : 0.3));
     ctx.fillStyle = active ? color : "#94a3b8";
     ctx.font = "bold 9px monospace";
     ctx.textAlign = "center";
-    ctx.fillText(active ? sw.label : `${Math.ceil(sw.cooldown)}s`, 0, r + 15);
+    ctx.fillText(`${sw.label}: ${active ? "ON" : "OFF"}`, 0, r + 15);
     ctx.textAlign = "left";
 
     ctx.restore();
