@@ -47,6 +47,9 @@ function setupInput() {
     if (event.code === "KeyR") {
       resetGame(gameState.level || 1);
     }
+    if (event.code === "Enter" && gameState.gameOver) {
+      resetGame(gameState.level || 1);
+    }
     if (event.code === "KeyN" && gameState.levelComplete) {
       resetGame(gameState.level + 1);
     }
@@ -1426,7 +1429,13 @@ function update(dt) {
     if (gameState.timeRemaining <= 0) {
       gameState.gameOver = true;
       gameState.gameOverReason = "TIME EXPIRED";
+      playDangerSound();
       showFeedback("TIME EXPIRED — PRESS R", "#fbbf24");
+    } else if (gameState.warpCells <= 0) {
+      gameState.gameOver = true;
+      gameState.gameOverReason = "ENERGY DEPLETED";
+      playDangerSound();
+      showFeedback("ENERGY DEPLETED — PRESS R", "#f43f5e");
     }
     updatePlayer(dt);
   }
