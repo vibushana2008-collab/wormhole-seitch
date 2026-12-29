@@ -406,6 +406,9 @@ function resetGame() {
     feedbackTimer: 0,
     screenFlash: 0,
     screenFlashColor: "#f43f5e",
+    shakeTimer: 0,
+    shakeIntensity: 0,
+    empTimer: 0,
     safeRule: {
       stateIndex: 0, // Matches WORMHOLE_STATES[stateIndex]
       timer: 10.0,
@@ -637,10 +640,11 @@ function updatePlayer(dt) {
     player.bankAmount += (0 - player.bankAmount) * Math.min(1, dt * 8);
   }
 
-  // Clamp to max speed
+  // Clamp to max speed (reduced while under EMP penalty from a dangerous wormhole)
+  const effectiveMaxSpeed = gameState.empTimer > 0 ? player.maxSpeed * 0.55 : player.maxSpeed;
   const speed = Math.hypot(player.vx, player.vy);
-  if (speed > player.maxSpeed) {
-    const scale = player.maxSpeed / speed;
+  if (speed > effectiveMaxSpeed) {
+    const scale = effectiveMaxSpeed / speed;
     player.vx *= scale;
     player.vy *= scale;
   }
@@ -715,18 +719,30 @@ function enterWormhole(w) {
     gameState.score += points;
     gameState.screenFlash = 0.28;
     gameState.screenFlashColor = "#34d399";
-    showFeedback(`SAFE JUMP! +${points}`, "#34d399");
+    if (gameState.streak % 3 === 0 && gameState.shields < gameState.maxShields) {
+      gameState.shields += 1;
+      showFeedback(`SAFE TRAVEL! +${points}  +1 SHIELD`, "#34d399");
+    } else {
+      showFeedback(`SAFE TRAVEL! +${points}`, "#34d399");
+    }
   } else {
+    const penaltyPoints = Math.min(gameState.score, 50);
+    gameState.score = Math.max(0, gameState.score - penaltyPoints);
     gameState.shields = Math.max(0, gameState.shields - 1);
     gameState.streak = 0;
-    gameState.screenFlash = 0.45;
+    gameState.shakeTimer = 0.38;
+    gameState.shakeIntensity = 9;
+    gameState.empTimer = 2.0;
+    gameState.screenFlash = 0.5;
     gameState.screenFlashColor = "#f43f5e";
     if (gameState.shields <= 0) {
       gameState.gameOver = true;
       showFeedback("SHIELDS DEPLETED — PRESS R", "#f43f5e");
     } else {
       showFeedback(
-        state.isWarning ? "WARNING PORTAL! -1 SHIELD" : "WRONG INDICATOR! -1 SHIELD",
+        state.isWarning
+          ? `DANGER! -1 SHIELD  -${penaltyPoints} PTS  EMP SLOW`
+          : `UNSAFE! -1 SHIELD  -${penaltyPoints} PTS  EMP SLOW`,
         "#f43f5e"
       );
     }
@@ -814,6 +830,12 @@ function update(dt) {
   }
   if (gameState.screenFlash > 0) {
     gameState.screenFlash = Math.max(0, gameState.screenFlash - dt);
+  }
+  if (gameState.shakeTimer > 0) {
+    gameState.shakeTimer = Math.max(0, gameState.shakeTimer - dt);
+  }
+  if (gameState.empTimer > 0) {
+    gameState.empTimer = Math.max(0, gameState.empTimer - dt);
   }
 
   if (!gameState.gameOver) {
@@ -1277,12 +1299,17 @@ function renderWormholes(time) {
       );
     }
 
-    // Bottom indicator badge: key shortcut, ID, channel number, and countdown
+  // Bottom indicator badge: key shortcut, ID, channel number, and countdown
+    const safe = isWormholeSafe(w);
     ctx.globalAlpha = 0.95;
     ctx.fillStyle = state.color;
     ctx.font = "bold 11px monospace";
     const countdown = Math.ceil(w.cycleTimer);
     ctx.fillText(`[${idx + 1}] ${w.id} #${w.channel} (${countdown}s)`, 0, r + 22);
+
+    ctx.fillStyle = safe ? "#34d399" : state.isWarning ? "#f43f5e" : "#94a3b8";
+    ctx.font = "bold 10px monospace";
+    ctx.fillText(safe ? "● SAFE" : state.isWarning ? "✕ DANGER" : "○ UNSAFE", 0, r + 35);
 
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
@@ -1539,9 +1566,15 @@ function renderHUD() {
 }
 
 function render() {
-  const { time, player } = gameState;
+  const { time, player, shakeTimer, shakeIntensity } = gameState;
   const offsetX = player.x - GAME_WIDTH / 2;
   const offsetY = player.y - GAME_HEIGHT / 2;
+
+  ctx.save();
+  if (shakeTimer > 0) {
+    const mag = shakeIntensity * (shakeTimer / 0.38);
+    ctx.translate(randomRange(-mag, mag), randomRange(-mag, mag));
+  }
 
   renderBackground(time);
   renderGalaxies();
@@ -1553,6 +1586,8 @@ function render() {
   renderPortals();
   renderParticles();
   renderPlayer(time);
+  ctx.restore();
+
   renderHUD();
 }
 
