@@ -211,6 +211,71 @@ function createAsteroids(count = 10) {
   return asteroids;
 }
 
+function createWormholes() {
+  return [
+    {
+      id: "A1",
+      pairId: "A2",
+      x: 130,
+      y: 130,
+      radius: 34,
+      color: "#22d3ee",
+      secondaryColor: "#0284c7",
+      coreColor: "#082f49",
+      glowRgba: "34, 211, 238",
+      rotation: 0,
+      rotSpeed: 1.8,
+      pulsePhase: 0,
+      cooldown: 0,
+    },
+    {
+      id: "A2",
+      pairId: "A1",
+      x: 670,
+      y: 470,
+      radius: 34,
+      color: "#a855f7",
+      secondaryColor: "#ec4899",
+      coreColor: "#2e1065",
+      glowRgba: "168, 85, 247",
+      rotation: 1.2,
+      rotSpeed: -2.1,
+      pulsePhase: 1.6,
+      cooldown: 0,
+    },
+    {
+      id: "B1",
+      pairId: "B2",
+      x: 675,
+      y: 135,
+      radius: 32,
+      color: "#34d399",
+      secondaryColor: "#14b8a6",
+      coreColor: "#022c22",
+      glowRgba: "52, 211, 153",
+      rotation: 2.4,
+      rotSpeed: 2.3,
+      pulsePhase: 3.1,
+      cooldown: 0,
+    },
+    {
+      id: "B2",
+      pairId: "B1",
+      x: 135,
+      y: 465,
+      radius: 32,
+      color: "#fbbf24",
+      secondaryColor: "#f97316",
+      coreColor: "#451a03",
+      glowRgba: "251, 191, 36",
+      rotation: 0.7,
+      rotSpeed: -1.9,
+      pulsePhase: 4.5,
+      cooldown: 0,
+    },
+  ];
+}
+
 function createShootingStar() {
   const fromLeft = Math.random() < 0.5;
   return {
@@ -262,6 +327,7 @@ function resetGame() {
     galaxies: createGalaxies(),
     stars: createStars(),
     planets: createPlanets(),
+    wormholes: createWormholes(),
     asteroids: createAsteroids(11),
     shootingStars: [],
     shootingStarTimer: randomRange(1.5, 4.0),
@@ -503,11 +569,52 @@ function updatePlayer(dt) {
   }
 }
 
+function updateWormholes(dt) {
+  const { player, wormholes } = gameState;
+  const isTeleporting =
+    player.animState === "teleport-out" || player.animState === "teleport-in";
+
+  for (const w of wormholes) {
+    w.rotation += w.rotSpeed * dt;
+    if (w.cooldown > 0) {
+      w.cooldown = Math.max(0, w.cooldown - dt);
+    }
+
+    if (isTeleporting || w.cooldown > 0) continue;
+
+    const dist = Math.hypot(player.x - w.x, player.y - w.y);
+    if (dist < w.radius * 0.72) {
+      const target = wormholes.find((other) => other.id === w.pairId);
+      if (!target) continue;
+
+      w.cooldown = 1.1;
+      target.cooldown = 1.1;
+
+      player.teleportOrigin = { x: player.x, y: player.y };
+      player.teleportTarget = { x: target.x, y: target.y };
+      player.animState = "teleport-out";
+      player.teleportTimer = player.teleportDurationOut;
+
+      spawnPortal(w.x, w.y, w.color);
+      spawnParticles(w.x, w.y, 18, {
+        minSpeed: 50,
+        maxSpeed: 180,
+        minSize: 2,
+        maxSize: 4.5,
+        minLife: 0.25,
+        maxLife: 0.55,
+        colors: [w.color, w.secondaryColor, "#ffffff"],
+      });
+    }
+  }
+}
+
 function update(dt) {
   gameState.time += dt;
   const { stars, galaxies, asteroids, particles, portals } = gameState;
 
   updatePlayer(dt);
+  updateWormholes(dt);
 
   // Update particles
   for (let i = particles.length - 1; i >= 0; i--) {
@@ -812,6 +919,103 @@ function renderAsteroids() {
   }
 }
 
+function renderWormholes(time) {
+  for (const w of gameState.wormholes) {
+    const pulse = 1 + Math.sin(time * 3.2 + w.pulsePhase) * 0.08;
+    const r = w.radius * pulse;
+
+    ctx.save();
+    ctx.translate(w.x, w.y);
+
+    // Outer glowing aura
+    const aura = ctx.createRadialGradient(0, 0, r * 0.3, 0, 0, r * 2.1);
+    aura.addColorStop(0, `rgba(${w.glowRgba}, 0.45)`);
+    aura.addColorStop(0.55, `rgba(${w.glowRgba}, 0.16)`);
+    aura.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 2.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Outer counter-rotating dashed energy ring
+    ctx.save();
+    ctx.rotate(-w.rotation * 0.75);
+    ctx.strokeStyle = w.secondaryColor;
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash([10, 8]);
+    ctx.globalAlpha = 0.85;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.28, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // Main glowing circular portal rim
+    ctx.strokeStyle = w.color;
+    ctx.lineWidth = 3.5;
+    ctx.shadowColor = w.color;
+    ctx.shadowBlur = 16;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    // Deep vortex core
+    const core = ctx.createRadialGradient(0, 0, r * 0.08, 0, 0, r * 0.96);
+    core.addColorStop(0, "#020617");
+    core.addColorStop(0.58, w.coreColor);
+    core.addColorStop(1, w.color);
+    ctx.fillStyle = core;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.96, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Swirling inner energy arcs
+    ctx.save();
+    ctx.rotate(w.rotation);
+    ctx.strokeStyle = w.color;
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 3; i++) {
+      const start = (i * Math.PI * 2) / 3;
+      ctx.globalAlpha = 0.7;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.62, start, start + Math.PI * 0.45);
+      ctx.stroke();
+
+      ctx.strokeStyle = "#ffffff";
+      ctx.globalAlpha = 0.55;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.34, start + 0.4, start + 0.4 + Math.PI * 0.35);
+      ctx.stroke();
+      ctx.strokeStyle = w.color;
+    }
+    ctx.restore();
+
+    // Orbiting energy nodes
+    const nodeCount = 4;
+    for (let i = 0; i < nodeCount; i++) {
+      const angle = w.rotation * 1.3 + (i * Math.PI * 2) / nodeCount;
+      const nx = Math.cos(angle) * r * 1.12;
+      const ny = Math.sin(angle) * r * 1.12;
+      ctx.fillStyle = i % 2 === 0 ? w.color : "#ffffff";
+      ctx.beginPath();
+      ctx.arc(nx, ny, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Indicator label badge
+    ctx.globalAlpha = 0.9;
+    ctx.fillStyle = w.color;
+    ctx.font = "bold 11px monospace";
+    ctx.textAlign = "center";
+    ctx.fillText(w.id, 0, r + 24);
+    ctx.textAlign = "left";
+    ctx.globalAlpha = 1;
+
+    ctx.restore();
+  }
+}
+
 function renderPortals() {
   for (const portal of gameState.portals) {
     if (portal.radius <= 0.5) continue;
@@ -1012,6 +1216,7 @@ function render() {
   renderStars(time, offsetX, offsetY);
   renderShootingStars();
   renderPlanets(time, offsetX, offsetY);
+  renderWormholes(time);
   renderAsteroids();
   renderPortals();
   renderParticles();
