@@ -47,6 +47,9 @@ function setupInput() {
     if (event.code === "KeyR") {
       resetGame(gameState.level || 1);
     }
+    if (event.code === "KeyM" && !wasPressed) {
+      toggleMusic();
+    }
     if (event.code === "Enter" && gameState.gameOver) {
       resetGame(gameState.level || 1);
     }
@@ -73,6 +76,7 @@ function setupInput() {
       } else if (event.code === "Tab") {
         gameState.selectedWormholeIndex =
           (gameState.selectedWormholeIndex + 1) % gameState.wormholes.length;
+        playPortalActivateSound();
       } else if (event.code === "Enter") {
         const selected = gameState.wormholes[gameState.selectedWormholeIndex];
         if (selected) enterWormhole(selected);
@@ -125,6 +129,8 @@ function setupInput() {
 // Web Audio Sound Effects
 // ============================================================================
 let audioCtx = null;
+let musicNodes = null;
+let musicMuted = false;
 
 function ensureAudioContext() {
   if (!audioCtx) {
@@ -136,7 +142,77 @@ function ensureAudioContext() {
   if (audioCtx && audioCtx.state === "suspended") {
     audioCtx.resume().catch(() => {});
   }
+  if (audioCtx && !musicNodes && !musicMuted) {
+    startSpaceMusic();
+  }
   return audioCtx;
+}
+
+function startSpaceMusic() {
+  if (!audioCtx || musicNodes) return;
+  const master = audioCtx.createGain();
+  master.gain.setValueAtTime(musicMuted ? 0 : 0.045, audioCtx.currentTime);
+
+  const filter = audioCtx.createBiquadFilter();
+  filter.type = "lowpass";
+  filter.frequency.setValueAtTime(340, audioCtx.currentTime);
+
+  const osc1 = audioCtx.createOscillator();
+  osc1.type = "sine";
+  osc1.frequency.setValueAtTime(55, audioCtx.currentTime); // Deep A1 drone
+
+  const osc2 = audioCtx.createOscillator();
+  osc2.type = "triangle";
+  osc2.frequency.setValueAtTime(82.41, audioCtx.currentTime); // Soft E2 fifth
+
+  const lfo = audioCtx.createOscillator();
+  const lfoGain = audioCtx.createGain();
+  lfo.type = "sine";
+  lfo.frequency.setValueAtTime(0.12, audioCtx.currentTime);
+  lfoGain.gain.setValueAtTime(140, audioCtx.currentTime);
+
+  lfo.connect(lfoGain);
+  lfoGain.connect(filter.frequency);
+
+  osc1.connect(filter);
+  osc2.connect(filter);
+  filter.connect(master);
+  master.connect(audioCtx.destination);
+
+  osc1.start();
+  osc2.start();
+  lfo.start();
+
+  musicNodes = { master, filter, osc1, osc2, lfo };
+}
+
+function toggleMusic() {
+  musicMuted = !musicMuted;
+  if (!musicMuted) {
+    ensureAudioContext();
+  }
+  if (musicNodes && audioCtx) {
+    musicNodes.master.gain.setTargetAtTime(musicMuted ? 0 : 0.045, audioCtx.currentTime, 0.12);
+  }
+  showFeedback(musicMuted ? "MUSIC: OFF (M)" : "MUSIC: ON (M)", "#7dd3fc");
+}
+
+function playPortalActivateSound() {
+  const actx = ensureAudioContext();
+  if (!actx) return;
+  const now = actx.currentTime;
+  const osc = actx.createOscillator();
+  const gain = actx.createGain();
+  osc.type = "sine";
+  osc.frequency.setValueAtTime(320, now);
+  osc.frequency.exponentialRampToValueAtTime(480, now + 0.08);
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.linearRampToValueAtTime(0.06, now + 0.015);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+  osc.connect(gain);
+  gain.connect(actx.destination);
+  osc.start(now);
+  osc.stop(now + 0.11);
 }
 
 function playSafeTeleportSound() {
@@ -2227,7 +2303,11 @@ function renderHUD() {
 
   ctx.fillStyle = ready ? "#7dd3fc" : "#d8b4fe";
   ctx.font = "10px monospace";
-  ctx.fillText(ready ? "WARP READY" : "RECHARGING", 148, GAME_HEIGHT - 14);
+  ctx.fillText(
+    `${ready ? "WARP READY" : "RECHARGING"}  ·  [M] MUSIC: ${musicMuted ? "OFF" : "ON"}`,
+    148,
+    GAME_HEIGHT - 14
+  );
 
   // Top-right active SAFE SIGNAL indicator panel
   const boxW = 225;
