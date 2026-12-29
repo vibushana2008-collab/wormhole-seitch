@@ -535,6 +535,7 @@ function resetGame() {
       teleportDistance: 170,
       teleportOrigin: { x: GAME_WIDTH / 2, y: GAME_HEIGHT / 2 },
       teleportTarget: { x: GAME_WIDTH / 2, y: GAME_HEIGHT / 2 },
+      hitCooldown: 0,
     },
     particles: [],
     portals: [],
@@ -685,6 +686,9 @@ function updatePlayer(dt) {
 
   if (player.teleportCooldown > 0) {
     player.teleportCooldown = Math.max(0, player.teleportCooldown - dt);
+  }
+  if (player.hitCooldown > 0) {
+    player.hitCooldown = Math.max(0, player.hitCooldown - dt);
   }
 
   // Handle teleport animation states
@@ -941,6 +945,104 @@ function updateWormholes(dt) {
   }
 }
 
+function checkCollisions() {
+  const { player, asteroids, planets } = gameState;
+  const isTeleporting =
+    player.animState === "teleport-out" || player.animState === "teleport-in";
+  if (gameState.gameOver || isTeleporting) return;
+
+  const offsetX = player.x - GAME_WIDTH / 2;
+  const offsetY = player.y - GAME_HEIGHT / 2;
+
+  // Spaceship <-> Planets (environmental obstacles): solid deflection bounce
+  for (const p of planets) {
+    const px = p.x - offsetX * p.parallax;
+    const py = p.y - offsetY * p.parallax;
+    const dx = player.x - px;
+    const dy = player.y - py;
+    const dist = Math.hypot(dx, dy);
+    const minDist = player.radius + p.radius * 0.96;
+
+    if (dist < minDist && dist > 0.001) {
+      const nx = dx / dist;
+      const ny = dy / dist;
+      const overlap = minDist - dist;
+      player.x += nx * overlap;
+      player.y += ny * overlap;
+
+      const dot = player.vx * nx + player.vy * ny;
+      if (dot < 0) {
+        player.vx -= 1.6 * dot * nx;
+        player.vy -= 1.6 * dot * ny;
+        spawnParticles(player.x - nx * player.radius, player.y - ny * player.radius, 6, {
+          minSpeed: 40,
+          maxSpeed: 120,
+          minSize: 1.5,
+          maxSize: 3.2,
+          minLife: 0.18,
+          maxLife: 0.35,
+          colors: ["#7dd3fc", p.baseColor, "#ffffff"],
+        });
+      }
+    }
+  }
+
+  // Spaceship <-> Asteroids: bounce + shield damage (with invulnerability cooldown)
+  for (const ast of asteroids) {
+    const dx = player.x - ast.x;
+    const dy = player.y - ast.y;
+    const dist = Math.hypot(dx, dy);
+    const minDist = player.radius + ast.radius * 0.85;
+
+    if (dist < minDist && dist > 0.001) {
+      const nx = dx / dist;
+      const ny = dy / dist;
+      const overlap = minDist - dist;
+
+      // Separate ship and asteroid
+      player.x += nx * overlap * 0.65;
+      player.y += ny * overlap * 0.65;
+      ast.x -= nx * overlap * 0.35;
+      ast.y -= ny * overlap * 0.35;
+
+      // Bounce velocities
+      const push = 160;
+      player.vx = nx * push;
+      player.vy = ny * push;
+      ast.vx = -nx * 70;
+      ast.vy = -ny * 70;
+
+      if (player.hitCooldown <= 0) {
+        player.hitCooldown = 1.1;
+        gameState.shields = Math.max(0, gameState.shields - 1);
+        gameState.streak = 0;
+        gameState.shakeTimer = 0.32;
+        gameState.shakeIntensity = 8;
+        gameState.screenFlash = 0.4;
+        gameState.screenFlashColor = "#f43f5e";
+        playDangerSound();
+
+        spawnParticles(player.x - nx * player.radius, player.y - ny * player.radius, 14, {
+          minSpeed: 60,
+          maxSpeed: 190,
+          minSize: 2,
+          maxSize: 4.2,
+          minLife: 0.22,
+          maxLife: 0.48,
+          colors: ["#f43f5e", "#fbbf24", "#94a3b8", "#ffffff"],
+        });
+
+        if (gameState.shields <= 0) {
+          gameState.gameOver = true;
+          showFeedback("SHIP DESTROYED — PRESS R", "#f43f5e");
+        } else {
+          showFeedback("ASTEROID IMPACT! -1 SHIELD", "#f43f5e");
+        }
+      }
+    }
+  }
+}
+
 function update(dt) {
   gameState.time += dt;
   const { stars, galaxies, asteroids, particles, portals } = gameState;
@@ -962,6 +1064,7 @@ function update(dt) {
     updatePlayer(dt);
   }
   updateWormholes(dt);
+  checkCollisions();
 
   // Update particles
   for (let i = particles.length - 1; i >= 0; i--) {
@@ -1539,6 +1642,11 @@ function renderPlayer(time) {
     scaleX = 1.65 - progress * 0.65;
     scaleY = 0.08 + progress * 0.92;
     alpha = progress;
+  }
+
+  // Invulnerability blink after asteroid collision
+  if (player.hitCooldown > 0 && Math.floor(time * 16) % 2 === 0) {
+    alpha *= 0.4;
   }
 
   ctx.save();
