@@ -680,6 +680,9 @@ function resetGame(level = 1) {
     shields: 3,
     maxShields: 3,
     warpCells: 100,
+    maxWarpCells: 100,
+    switchCharges: level === 1 ? 0 : 4 + level,
+    maxSwitchCharges: level === 1 ? 0 : 4 + level,
     gameOver: false,
     gameOverReason: "",
     feedbackText: "",
@@ -806,6 +809,12 @@ function triggerTeleport() {
   const { player } = gameState;
   if (player.animState === "teleport-out" || player.animState === "teleport-in") return;
   if (player.teleportCooldown > 0) return;
+  if (gameState.warpCells < 20) {
+    showFeedback("LOW WARP ENERGY! (NEED 20%)", "#f43f5e");
+    playDangerSound();
+    return;
+  }
+  gameState.warpCells = Math.max(0, gameState.warpCells - 20);
 
   // Determine direction from movement keys, or fall back to facing angle
   let dx = 0;
@@ -1020,7 +1029,7 @@ function enterWormhole(w) {
     gameState.successfulJumps += 1;
     const points = 100 * gameState.streak;
     gameState.score += points;
-    gameState.warpCells = Math.min(100, gameState.warpCells + 10);
+    gameState.warpCells = Math.min(gameState.maxWarpCells, gameState.warpCells + 15);
     gameState.screenFlash = 0.28;
     gameState.screenFlashColor = "#34d399";
     if (gameState.successfulJumps >= gameState.levelGoal) {
@@ -1259,6 +1268,13 @@ function checkCollisions() {
 
 function toggleEnvSwitch(sw) {
   const { safeRule } = gameState;
+  if (gameState.switchCharges <= 0) {
+    sw.cooldown = 0.6;
+    showFeedback("NO SWITCH CHARGES LEFT!", "#f43f5e");
+    playDangerSound();
+    return;
+  }
+  gameState.switchCharges -= 1;
   sw.active = !sw.active;
   sw.cooldown = sw.maxCooldown;
   playWarpDashSound();
@@ -1341,7 +1357,6 @@ function update(dt) {
 
   if (!gameState.gameOver && !gameState.levelComplete) {
     gameState.timeRemaining = Math.max(0, gameState.timeRemaining - dt);
-    gameState.warpCells = Math.min(100, gameState.warpCells + dt * 4);
     if (gameState.timeRemaining <= 0) {
       gameState.gameOver = true;
       gameState.gameOverReason = "TIME EXPIRED";
@@ -2104,12 +2119,16 @@ function renderHUD() {
     );
   }
 
-  // Resources: Shields & Warp Energy
+  // Resources: Shields, Warp Energy & Switch Charges
   ctx.fillStyle = "#fb7185";
   ctx.font = "11px monospace";
-  ctx.fillText(`SHLD: ${"♥".repeat(shields)}${"♡".repeat(maxShields - shields)}`, 18, 77);
-  ctx.fillStyle = ready ? "#38bdf8" : "#c084fc";
-  ctx.fillText(`WARP: ${Math.round(warpCells)}%`, 132, 77);
+  ctx.fillText(`SHLD:${"♥".repeat(shields)}${"♡".repeat(maxShields - shields)}`, 18, 77);
+  ctx.fillStyle = warpCells >= 20 ? "#38bdf8" : "#f43f5e";
+  ctx.fillText(`WARP:${Math.round(warpCells)}%`, 104, 77);
+  if (gameState.maxSwitchCharges > 0) {
+    ctx.fillStyle = gameState.switchCharges > 0 ? "#fbbf24" : "#f43f5e";
+    ctx.fillText(`CHG:${gameState.switchCharges}/${gameState.maxSwitchCharges}`, 182, 77);
+  }
 
   // Bottom-left compact warp cooldown bar
   ctx.fillStyle = "rgba(15, 23, 42, 0.65)";
