@@ -889,11 +889,16 @@ function enterWormhole(w) {
   });
 }
 
+function getDifficultyMultiplier() {
+  return Math.min(2.2, 1 + gameState.score / 1200 + gameState.streak * 0.08);
+}
+
 function updateWormholes(dt) {
   const { player, wormholes, safeRule } = gameState;
+  const tempo = getDifficultyMultiplier();
 
-  // Periodically rotate the active safe indicator rule (never picks WARN)
-  safeRule.timer -= dt;
+  // Periodically rotate the active safe indicator rule faster as score/streak rises
+  safeRule.timer -= dt * tempo;
   if (safeRule.timer <= 0) {
     const safeCandidates = WORMHOLE_STATES.map((s, idx) => (!s.isWarning ? idx : -1)).filter(
       (idx) => idx >= 0 && idx !== safeRule.stateIndex
@@ -913,19 +918,23 @@ function updateWormholes(dt) {
     const speedBoost = state.isWarning || w.cycleTimer <= 1.8 ? 1.8 : 1;
     w.rotation += w.rotSpeed * speedBoost * dt;
 
-    // Cycle indicator state, symbol, color, and channel number
-    w.cycleTimer -= dt;
+    // Cycle indicator state unpredictably, scaling speed with difficulty tempo
+    w.cycleTimer -= dt * tempo;
     if (w.cycleTimer <= 0) {
-      w.stateIndex = (w.stateIndex + 1) % WORMHOLE_STATES.length;
+      let nextIndex = w.stateIndex;
+      while (nextIndex === w.stateIndex) {
+        nextIndex = Math.floor(Math.random() * WORMHOLE_STATES.length);
+      }
+      w.stateIndex = nextIndex;
       w.channel = (w.channel % 9) + 1;
-      w.cycleTimer = w.cycleDuration;
+      w.cycleTimer = Math.max(2.6, w.cycleDuration * randomRange(0.72, 1.15));
 
       const nextState = WORMHOLE_STATES[w.stateIndex];
-      spawnParticles(w.x, w.y, 10, {
+      spawnParticles(w.x, w.y, 12, {
         minSpeed: 35,
-        maxSpeed: 110,
+        maxSpeed: 120,
         minSize: 1.8,
-        maxSize: 3.6,
+        maxSize: 3.8,
         minLife: 0.25,
         maxLife: 0.5,
         colors: [nextState.color, nextState.secondaryColor, "#ffffff"],
@@ -1800,7 +1809,11 @@ function renderHUD() {
   ctx.fillText(`SAFE: ${safeState.symbol} ${safeState.name}`, boxX + boxW / 2, boxY + 20);
   ctx.fillStyle = "rgba(226, 232, 240, 0.75)";
   ctx.font = "10px monospace";
-  ctx.fillText(`Next change: ${Math.ceil(safeRule.timer)}s`, boxX + boxW / 2, boxY + 35);
+  ctx.fillText(
+    `Next: ${Math.ceil(safeRule.timer)}s  Tempo: ${getDifficultyMultiplier().toFixed(1)}x`,
+    boxX + boxW / 2,
+    boxY + 35
+  );
 
   // Transient feedback banner
   if (feedbackTimer > 0 && !gameOver) {
