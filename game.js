@@ -211,6 +211,45 @@ function createAsteroids(count = 10) {
   return asteroids;
 }
 
+const WORMHOLE_STATES = [
+  {
+    name: "STABLE",
+    symbol: "◆",
+    color: "#22d3ee",
+    secondaryColor: "#0284c7",
+    coreColor: "#082f49",
+    glowRgba: "34, 211, 238",
+    isWarning: false,
+  },
+  {
+    name: "ACTIVE",
+    symbol: "▲",
+    color: "#34d399",
+    secondaryColor: "#14b8a6",
+    coreColor: "#022c22",
+    glowRgba: "52, 211, 153",
+    isWarning: false,
+  },
+  {
+    name: "SHIFT",
+    symbol: "✦",
+    color: "#fbbf24",
+    secondaryColor: "#f97316",
+    coreColor: "#451a03",
+    glowRgba: "251, 191, 36",
+    isWarning: false,
+  },
+  {
+    name: "WARN",
+    symbol: "⚠",
+    color: "#f43f5e",
+    secondaryColor: "#fb7185",
+    coreColor: "#4c0519",
+    glowRgba: "244, 63, 94",
+    isWarning: true,
+  },
+];
+
 function createWormholes() {
   return [
     {
@@ -219,10 +258,10 @@ function createWormholes() {
       x: 130,
       y: 130,
       radius: 34,
-      color: "#22d3ee",
-      secondaryColor: "#0284c7",
-      coreColor: "#082f49",
-      glowRgba: "34, 211, 238",
+      stateIndex: 0,
+      channel: 1,
+      cycleDuration: 5.5,
+      cycleTimer: 5.5,
       rotation: 0,
       rotSpeed: 1.8,
       pulsePhase: 0,
@@ -234,10 +273,10 @@ function createWormholes() {
       x: 670,
       y: 470,
       radius: 34,
-      color: "#a855f7",
-      secondaryColor: "#ec4899",
-      coreColor: "#2e1065",
-      glowRgba: "168, 85, 247",
+      stateIndex: 1,
+      channel: 2,
+      cycleDuration: 6.2,
+      cycleTimer: 4.1,
       rotation: 1.2,
       rotSpeed: -2.1,
       pulsePhase: 1.6,
@@ -249,10 +288,10 @@ function createWormholes() {
       x: 675,
       y: 135,
       radius: 32,
-      color: "#34d399",
-      secondaryColor: "#14b8a6",
-      coreColor: "#022c22",
-      glowRgba: "52, 211, 153",
+      stateIndex: 2,
+      channel: 3,
+      cycleDuration: 5.0,
+      cycleTimer: 3.0,
       rotation: 2.4,
       rotSpeed: 2.3,
       pulsePhase: 3.1,
@@ -264,10 +303,10 @@ function createWormholes() {
       x: 135,
       y: 465,
       radius: 32,
-      color: "#fbbf24",
-      secondaryColor: "#f97316",
-      coreColor: "#451a03",
-      glowRgba: "251, 191, 36",
+      stateIndex: 3,
+      channel: 4,
+      cycleDuration: 6.0,
+      cycleTimer: 4.8,
       rotation: 0.7,
       rotSpeed: -1.9,
       pulsePhase: 4.5,
@@ -575,7 +614,29 @@ function updateWormholes(dt) {
     player.animState === "teleport-out" || player.animState === "teleport-in";
 
   for (const w of wormholes) {
-    w.rotation += w.rotSpeed * dt;
+    const state = WORMHOLE_STATES[w.stateIndex];
+    const speedBoost = state.isWarning || w.cycleTimer <= 1.8 ? 1.8 : 1;
+    w.rotation += w.rotSpeed * speedBoost * dt;
+
+    // Cycle indicator state, symbol, color, and channel number
+    w.cycleTimer -= dt;
+    if (w.cycleTimer <= 0) {
+      w.stateIndex = (w.stateIndex + 1) % WORMHOLE_STATES.length;
+      w.channel = (w.channel % 9) + 1;
+      w.cycleTimer = w.cycleDuration;
+
+      const nextState = WORMHOLE_STATES[w.stateIndex];
+      spawnParticles(w.x, w.y, 10, {
+        minSpeed: 35,
+        maxSpeed: 110,
+        minSize: 1.8,
+        maxSize: 3.6,
+        minLife: 0.25,
+        maxLife: 0.5,
+        colors: [nextState.color, nextState.secondaryColor, "#ffffff"],
+      });
+    }
+
     if (w.cooldown > 0) {
       w.cooldown = Math.max(0, w.cooldown - dt);
     }
@@ -595,7 +656,7 @@ function updateWormholes(dt) {
       player.animState = "teleport-out";
       player.teleportTimer = player.teleportDurationOut;
 
-      spawnPortal(w.x, w.y, w.color);
+      spawnPortal(w.x, w.y, state.color);
       spawnParticles(w.x, w.y, 18, {
         minSpeed: 50,
         maxSpeed: 180,
@@ -603,7 +664,7 @@ function updateWormholes(dt) {
         maxSize: 4.5,
         minLife: 0.25,
         maxLife: 0.55,
-        colors: [w.color, w.secondaryColor, "#ffffff"],
+        colors: [state.color, state.secondaryColor, "#ffffff"],
       });
     }
   }
@@ -921,16 +982,34 @@ function renderAsteroids() {
 
 function renderWormholes(time) {
   for (const w of gameState.wormholes) {
-    const pulse = 1 + Math.sin(time * 3.2 + w.pulsePhase) * 0.08;
+    const state = WORMHOLE_STATES[w.stateIndex];
+    const isAboutToChange = w.cycleTimer <= 1.8;
+    const warningActive = state.isWarning || isAboutToChange;
+    const flash = warningActive ? 0.55 + 0.45 * Math.sin(time * 16) : 1;
+
+    const pulse = 1 + Math.sin(time * (warningActive ? 6.5 : 3.2) + w.pulsePhase) * (warningActive ? 0.12 : 0.08);
     const r = w.radius * pulse;
 
     ctx.save();
     ctx.translate(w.x, w.y);
 
+    // Expanding warning pulse ring when warning or shifting soon
+    if (warningActive) {
+      const wave = (time * 1.4 + w.pulsePhase) % 1;
+      ctx.save();
+      ctx.strokeStyle = state.isWarning ? "#f43f5e" : "#fbbf24";
+      ctx.globalAlpha = (1 - wave) * 0.75;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * (1.25 + wave * 0.9), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Outer glowing aura
     const aura = ctx.createRadialGradient(0, 0, r * 0.3, 0, 0, r * 2.1);
-    aura.addColorStop(0, `rgba(${w.glowRgba}, 0.45)`);
-    aura.addColorStop(0.55, `rgba(${w.glowRgba}, 0.16)`);
+    aura.addColorStop(0, `rgba(${state.glowRgba}, ${0.45 * flash})`);
+    aura.addColorStop(0.55, `rgba(${state.glowRgba}, ${0.16 * flash})`);
     aura.addColorStop(1, "rgba(0, 0, 0, 0)");
     ctx.fillStyle = aura;
     ctx.beginPath();
@@ -940,7 +1019,7 @@ function renderWormholes(time) {
     // Outer counter-rotating dashed energy ring
     ctx.save();
     ctx.rotate(-w.rotation * 0.75);
-    ctx.strokeStyle = w.secondaryColor;
+    ctx.strokeStyle = state.secondaryColor;
     ctx.lineWidth = 2.2;
     ctx.setLineDash([10, 8]);
     ctx.globalAlpha = 0.85;
@@ -951,10 +1030,10 @@ function renderWormholes(time) {
     ctx.restore();
 
     // Main glowing circular portal rim
-    ctx.strokeStyle = w.color;
+    ctx.strokeStyle = state.color;
     ctx.lineWidth = 3.5;
-    ctx.shadowColor = w.color;
-    ctx.shadowBlur = 16;
+    ctx.shadowColor = state.color;
+    ctx.shadowBlur = warningActive ? 22 : 16;
     ctx.beginPath();
     ctx.arc(0, 0, r, 0, Math.PI * 2);
     ctx.stroke();
@@ -963,8 +1042,8 @@ function renderWormholes(time) {
     // Deep vortex core
     const core = ctx.createRadialGradient(0, 0, r * 0.08, 0, 0, r * 0.96);
     core.addColorStop(0, "#020617");
-    core.addColorStop(0.58, w.coreColor);
-    core.addColorStop(1, w.color);
+    core.addColorStop(0.58, state.coreColor);
+    core.addColorStop(1, state.color);
     ctx.fillStyle = core;
     ctx.beginPath();
     ctx.arc(0, 0, r * 0.96, 0, Math.PI * 2);
@@ -973,7 +1052,7 @@ function renderWormholes(time) {
     // Swirling inner energy arcs
     ctx.save();
     ctx.rotate(w.rotation);
-    ctx.strokeStyle = w.color;
+    ctx.strokeStyle = state.color;
     ctx.lineWidth = 2;
     for (let i = 0; i < 3; i++) {
       const start = (i * Math.PI * 2) / 3;
@@ -987,7 +1066,7 @@ function renderWormholes(time) {
       ctx.beginPath();
       ctx.arc(0, 0, r * 0.34, start + 0.4, start + 0.4 + Math.PI * 0.35);
       ctx.stroke();
-      ctx.strokeStyle = w.color;
+      ctx.strokeStyle = state.color;
     }
     ctx.restore();
 
@@ -997,19 +1076,41 @@ function renderWormholes(time) {
       const angle = w.rotation * 1.3 + (i * Math.PI * 2) / nodeCount;
       const nx = Math.cos(angle) * r * 1.12;
       const ny = Math.sin(angle) * r * 1.12;
-      ctx.fillStyle = i % 2 === 0 ? w.color : "#ffffff";
+      ctx.fillStyle = i % 2 === 0 ? state.color : "#ffffff";
       ctx.beginPath();
       ctx.arc(nx, ny, 2.8, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Indicator label badge
-    ctx.globalAlpha = 0.9;
-    ctx.fillStyle = w.color;
-    ctx.font = "bold 11px monospace";
+    // Center changing symbol
     ctx.textAlign = "center";
-    ctx.fillText(w.id, 0, r + 24);
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#ffffff";
+    ctx.globalAlpha = 0.92;
+    ctx.font = "bold 18px sans-serif";
+    ctx.fillText(state.symbol, 0, 0);
+
+    // Warning signal badge above portal
+    if (warningActive) {
+      ctx.globalAlpha = flash;
+      ctx.fillStyle = state.isWarning ? "#f43f5e" : "#fbbf24";
+      ctx.font = "bold 11px monospace";
+      ctx.fillText(
+        state.isWarning ? "⚠ WARNING" : `⚠ SHIFT ${Math.ceil(w.cycleTimer)}s`,
+        0,
+        -r - 20
+      );
+    }
+
+    // Bottom indicator badge: ID, channel number, and countdown
+    ctx.globalAlpha = 0.95;
+    ctx.fillStyle = state.color;
+    ctx.font = "bold 11px monospace";
+    const countdown = Math.ceil(w.cycleTimer);
+    ctx.fillText(`${w.id} #${w.channel} [${countdown}s]`, 0, r + 22);
+
     ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
     ctx.globalAlpha = 1;
 
     ctx.restore();
