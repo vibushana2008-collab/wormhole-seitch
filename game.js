@@ -45,7 +45,10 @@ function setupInput() {
       triggerTeleport();
     }
     if (event.code === "KeyR") {
-      resetGame();
+      resetGame(gameState.level || 1);
+    }
+    if (event.code === "KeyN" && gameState.levelComplete) {
+      resetGame(2);
     }
 
     // Wormhole keyboard selection (1-4, Tab to cycle, Enter to jump)
@@ -408,7 +411,42 @@ const WORMHOLE_STATES = [
   },
 ];
 
-function createWormholes() {
+function createWormholes(level = 1) {
+  if (level === 1) {
+    return [
+      {
+        id: "A1",
+        pairId: "A2",
+        x: 165,
+        y: 300,
+        radius: 38,
+        stateIndex: 0, // Starts STABLE (matches initial SAFE signal!)
+        channel: 1,
+        cycleDuration: 9.0,
+        cycleTimer: 9.0,
+        rotation: 0,
+        rotSpeed: 1.5,
+        pulsePhase: 0,
+        cooldown: 0,
+      },
+      {
+        id: "A2",
+        pairId: "A1",
+        x: 635,
+        y: 300,
+        radius: 38,
+        stateIndex: 3, // Starts WARN so beginners see safe vs danger side-by-side
+        channel: 2,
+        cycleDuration: 9.0,
+        cycleTimer: 7.5,
+        rotation: 1.2,
+        rotSpeed: -1.7,
+        pulsePhase: 1.6,
+        cooldown: 0,
+      },
+    ];
+  }
+
   return [
     {
       id: "A1",
@@ -492,14 +530,17 @@ function createShootingStar() {
 let gameState = {};
 let lastTimestamp = 0;
 
-function resetGame() {
+function resetGame(level = 1) {
   gameState = {
+    level,
+    levelGoal: level === 1 ? 3 : 999,
+    levelComplete: false,
     time: 0,
     score: 0,
     streak: 0,
     successfulJumps: 0,
     failedAttempts: 0,
-    timeRemaining: 90,
+    timeRemaining: level === 1 ? 120 : 90,
     shields: 3,
     maxShields: 3,
     warpCells: 100,
@@ -515,8 +556,8 @@ function resetGame() {
     empTimer: 0,
     safeRule: {
       stateIndex: 0, // Matches WORMHOLE_STATES[stateIndex]
-      timer: 10.0,
-      duration: 10.0,
+      timer: level === 1 ? 16.0 : 10.0,
+      duration: level === 1 ? 16.0 : 10.0,
     },
     player: {
       x: GAME_WIDTH / 2,
@@ -549,9 +590,9 @@ function resetGame() {
     galaxies: createGalaxies(),
     stars: createStars(),
     planets: createPlanets(),
-    wormholes: createWormholes(),
+    wormholes: createWormholes(level),
     selectedWormholeIndex: 0,
-    asteroids: createAsteroids(11),
+    asteroids: createAsteroids(level === 1 ? 5 : 11),
     shootingStars: [],
     shootingStarTimer: randomRange(1.5, 4.0),
   };
@@ -844,7 +885,10 @@ function enterWormhole(w) {
     gameState.warpCells = Math.min(100, gameState.warpCells + 10);
     gameState.screenFlash = 0.28;
     gameState.screenFlashColor = "#34d399";
-    if (gameState.streak % 3 === 0 && gameState.shields < gameState.maxShields) {
+    if (gameState.level === 1 && gameState.successfulJumps >= gameState.levelGoal) {
+      gameState.levelComplete = true;
+      showFeedback("LEVEL 1 COMPLETE! PRESS N FOR LEVEL 2", "#34d399");
+    } else if (gameState.streak % 3 === 0 && gameState.shields < gameState.maxShields) {
       gameState.shields += 1;
       showFeedback(`SAFE TRAVEL! +${points}  +1 SHIELD`, "#34d399");
     } else {
@@ -899,6 +943,7 @@ function enterWormhole(w) {
 }
 
 function getDifficultyMultiplier() {
+  if (gameState.level === 1) return 1.0;
   return Math.min(2.2, 1 + gameState.score / 1200 + gameState.streak * 0.08);
 }
 
@@ -1892,6 +1937,45 @@ function renderHUD() {
     ctx.font = "bold 15px monospace";
     ctx.fillText(feedbackText, GAME_WIDTH / 2, 38);
     ctx.globalAlpha = 1;
+  }
+
+  // Level 1 guided indicator instructions panel (bottom-right)
+  if (gameState.level === 1 && !gameOver && !gameState.levelComplete) {
+    const gx = GAME_WIDTH - 245;
+    const gy = GAME_HEIGHT - 96;
+    ctx.fillStyle = "rgba(15, 23, 42, 0.8)";
+    ctx.fillRect(gx, gy, 235, 86);
+    ctx.strokeStyle = "#34d399";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(gx, gy, 235, 86);
+
+    ctx.fillStyle = "#34d399";
+    ctx.font = "bold 11px monospace";
+    ctx.fillText(`LEVEL 1: TRAINING (${successfulJumps}/${gameState.levelGoal})`, gx + 10, gy + 18);
+
+    ctx.fillStyle = "#e2e8f0";
+    ctx.font = "10px monospace";
+    ctx.fillText("1. Match top-right SAFE symbol", gx + 10, gy + 36);
+    ctx.fillText("2. Avoid ⚠ WARN red portals", gx + 10, gy + 51);
+    ctx.fillText("3. Fly in, Click, or press 1-2", gx + 10, gy + 66);
+    ctx.fillStyle = "#7dd3fc";
+    ctx.fillText("Goal: Make 3 safe jumps", gx + 10, gy + 80);
+  }
+
+  // Level 1 complete overlay
+  if (gameState.levelComplete) {
+    ctx.fillStyle = "rgba(2, 6, 23, 0.72)";
+    ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#34d399";
+    ctx.font = "bold 34px monospace";
+    ctx.fillText("LEVEL 1 COMPLETE!", GAME_WIDTH / 2, GAME_HEIGHT / 2 - 26);
+    ctx.fillStyle = "#e2e8f0";
+    ctx.font = "17px monospace";
+    ctx.fillText(`Score: ${score}  |  3 Safe Jumps Completed`, GAME_WIDTH / 2, GAME_HEIGHT / 2 + 12);
+    ctx.fillStyle = "#7dd3fc";
+    ctx.font = "14px monospace";
+    ctx.fillText("Press N for Level 2  or  R to replay", GAME_WIDTH / 2, GAME_HEIGHT / 2 + 48);
   }
 
   // Game Over overlay
