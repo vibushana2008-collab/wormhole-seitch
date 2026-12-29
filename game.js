@@ -236,8 +236,12 @@ function resetGame() {
     player: {
       x: GAME_WIDTH / 2,
       y: GAME_HEIGHT / 2,
+      vx: 0,
+      vy: 0,
       radius: 18,
-      speed: 270,
+      maxSpeed: 290,
+      accel: 920,
+      drag: 4.5,
       angle: -Math.PI / 2, // pointing up
       isMoving: false,
       animState: "idle", // "idle" | "moving" | "teleport-out" | "teleport-in"
@@ -405,53 +409,97 @@ function updatePlayer(dt) {
     return;
   }
 
-  // Standard movement
-  let dx = 0;
-  let dy = 0;
-  if (keys["ArrowLeft"] || keys["KeyA"]) dx -= 1;
-  if (keys["ArrowRight"] || keys["KeyD"]) dx += 1;
-  if (keys["ArrowUp"] || keys["KeyW"]) dy -= 1;
-  if (keys["ArrowDown"] || keys["KeyS"]) dy += 1;
+  // Smooth physics-based movement with acceleration and drag
+  let ix = 0;
+  let iy = 0;
+  if (keys["ArrowLeft"] || keys["KeyA"]) ix -= 1;
+  if (keys["ArrowRight"] || keys["KeyD"]) ix += 1;
+  if (keys["ArrowUp"] || keys["KeyW"]) iy -= 1;
+  if (keys["ArrowDown"] || keys["KeyS"]) iy += 1;
 
-  player.isMoving = dx !== 0 || dy !== 0;
+  const hasInput = ix !== 0 || iy !== 0;
+
+  if (hasInput) {
+    const len = Math.hypot(ix, iy);
+    ix /= len;
+    iy /= len;
+
+    player.vx += ix * player.accel * dt;
+    player.vy += iy * player.accel * dt;
+
+    // Smoothly turn toward input direction
+    const targetAngle = Math.atan2(iy, ix);
+    const diff = normalizeAngleDiff(targetAngle, player.angle);
+    player.angle += diff * Math.min(1, dt * 11);
+    player.bankAmount += (Math.max(-1, Math.min(1, diff * 1.4)) - player.bankAmount) * Math.min(1, dt * 10);
+  } else {
+    // Apply smooth exponential drag when no keys are held
+    const damping = Math.exp(-player.drag * dt);
+    player.vx *= damping;
+    player.vy *= damping;
+
+    if (Math.hypot(player.vx, player.vy) < 4) {
+      player.vx = 0;
+      player.vy = 0;
+    }
+    player.bankAmount += (0 - player.bankAmount) * Math.min(1, dt * 8);
+  }
+
+  // Clamp to max speed
+  const speed = Math.hypot(player.vx, player.vy);
+  if (speed > player.maxSpeed) {
+    const scale = player.maxSpeed / speed;
+    player.vx *= scale;
+    player.vy *= scale;
+  }
+
+  // Integrate position
+  player.x += player.vx * dt;
+  player.y += player.vy * dt;
+
+  // Keep inside canvas bounds with soft stop
+  const minX = player.radius + 6;
+  const maxX = GAME_WIDTH - player.radius - 6;
+  const minY = player.radius + 6;
+  const maxY = GAME_HEIGHT - player.radius - 6;
+
+  if (player.x < minX) {
+    player.x = minX;
+    player.vx = Math.max(0, player.vx);
+  } else if (player.x > maxX) {
+    player.x = maxX;
+    player.vx = Math.min(0, player.vx);
+  }
+  if (player.y < minY) {
+    player.y = minY;
+    player.vy = Math.max(0, player.vy);
+  } else if (player.y > maxY) {
+    player.y = maxY;
+    player.vy = Math.min(0, player.vy);
+  }
+
+  const currentSpeed = Math.hypot(player.vx, player.vy);
+  player.isMoving = hasInput || currentSpeed > 25;
   player.animState = player.isMoving ? "moving" : "idle";
 
-  if (player.isMoving) {
-    const len = Math.hypot(dx, dy);
-    dx /= len;
-    dy /= len;
+  const targetThrust = hasInput ? 1 : Math.min(0.6, currentSpeed / player.maxSpeed);
+  player.thrustPower += (targetThrust - player.thrustPower) * Math.min(1, dt * 10);
 
-    player.x += dx * player.speed * dt;
-    player.y += dy * player.speed * dt;
-
-    player.x = Math.max(player.radius + 6, Math.min(GAME_WIDTH - player.radius - 6, player.x));
-    player.y = Math.max(player.radius + 6, Math.min(GAME_HEIGHT - player.radius - 6, player.y));
-
-    const targetAngle = Math.atan2(dy, dx);
-    const diff = normalizeAngleDiff(targetAngle, player.angle);
-    player.angle += diff * Math.min(1, dt * 12);
-    player.bankAmount += (Math.max(-1, Math.min(1, diff * 1.4)) - player.bankAmount) * Math.min(1, dt * 10);
-    player.thrustPower += (1 - player.thrustPower) * Math.min(1, dt * 12);
-
-    // Emit thruster exhaust particles
-    if (Math.random() < 0.85) {
-      const exhaustX = player.x - Math.cos(player.angle) * (player.radius + 3);
-      const exhaustY = player.y - Math.sin(player.angle) * (player.radius + 3);
-      spawnParticles(exhaustX, exhaustY, 1, {
-        angle: player.angle + Math.PI,
-        spread: 0.32,
-        minSpeed: 60,
-        maxSpeed: 150,
-        minSize: 1.8,
-        maxSize: 4.0,
-        minLife: 0.16,
-        maxLife: 0.32,
-        colors: ["#38bdf8", "#7dd3fc", "#f0abfc", "#fef08a"],
-      });
-    }
-  } else {
-    player.thrustPower += (0 - player.thrustPower) * Math.min(1, dt * 8);
-    player.bankAmount += (0 - player.bankAmount) * Math.min(1, dt * 8);
+  // Emit thruster exhaust particles while accelerating
+  if (hasInput && Math.random() < 0.85) {
+    const exhaustX = player.x - Math.cos(player.angle) * (player.radius + 3);
+    const exhaustY = player.y - Math.sin(player.angle) * (player.radius + 3);
+    spawnParticles(exhaustX, exhaustY, 1, {
+      angle: player.angle + Math.PI,
+      spread: 0.32,
+      minSpeed: 60,
+      maxSpeed: 150,
+      minSize: 1.8,
+      maxSize: 4.0,
+      minLife: 0.16,
+      maxLife: 0.32,
+      colors: ["#38bdf8", "#7dd3fc", "#f0abfc", "#fef08a"],
+    });
   }
 }
 
