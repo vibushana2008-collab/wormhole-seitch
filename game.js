@@ -189,6 +189,27 @@ function playDangerSound() {
   osc.stop(now + 0.36);
 }
 
+function playVictorySound() {
+  const actx = ensureAudioContext();
+  if (!actx) return;
+  const now = actx.currentTime;
+  const notes = [523.25, 659.25, 783.99, 1046.5];
+  notes.forEach((freq, i) => {
+    const osc = actx.createOscillator();
+    const gain = actx.createGain();
+    osc.type = "triangle";
+    const t = now + i * 0.09;
+    osc.frequency.setValueAtTime(freq, t);
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(0.14, t + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+    osc.connect(gain);
+    gain.connect(actx.destination);
+    osc.start(t);
+    osc.stop(t + 0.36);
+  });
+}
+
 function playWarpDashSound() {
   const actx = ensureAudioContext();
   if (!actx) return;
@@ -868,7 +889,7 @@ function enterWormhole(w) {
   const { player, wormholes } = gameState;
   const isTeleporting =
     player.animState === "teleport-out" || player.animState === "teleport-in";
-  if (gameState.gameOver || isTeleporting || w.cooldown > 0) return;
+  if (gameState.gameOver || gameState.levelComplete || isTeleporting || w.cooldown > 0) return;
 
   const target = wormholes.find((other) => other.id === w.pairId);
   if (!target) return;
@@ -888,6 +909,7 @@ function enterWormhole(w) {
     gameState.screenFlashColor = "#34d399";
     if (gameState.successfulJumps >= gameState.levelGoal) {
       gameState.levelComplete = true;
+      playVictorySound();
       showFeedback(`LEVEL ${gameState.level} COMPLETE! PRESS N`, "#34d399");
     } else if (gameState.streak % 3 === 0 && gameState.shields < gameState.maxShields) {
       gameState.shields += 1;
@@ -1013,7 +1035,7 @@ function checkCollisions() {
   const { player, asteroids, planets } = gameState;
   const isTeleporting =
     player.animState === "teleport-out" || player.animState === "teleport-in";
-  if (gameState.gameOver || isTeleporting) return;
+  if (gameState.gameOver || gameState.levelComplete || isTeleporting) return;
 
   const offsetX = player.x - GAME_WIDTH / 2;
   const offsetY = player.y - GAME_HEIGHT / 2;
@@ -1124,7 +1146,7 @@ function update(dt) {
     gameState.empTimer = Math.max(0, gameState.empTimer - dt);
   }
 
-  if (!gameState.gameOver) {
+  if (!gameState.gameOver && !gameState.levelComplete) {
     gameState.timeRemaining = Math.max(0, gameState.timeRemaining - dt);
     gameState.warpCells = Math.min(100, gameState.warpCells + dt * 4);
     if (gameState.timeRemaining <= 0) {
