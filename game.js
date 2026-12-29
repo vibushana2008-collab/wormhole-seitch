@@ -53,7 +53,14 @@ function setupInput() {
 
     // Wormhole keyboard selection (1-4, Tab to cycle, Enter to jump)
     if (!wasPressed && !gameState.gameOver && gameState.wormholes) {
-      const digitMap = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3 };
+      const digitMap = {
+      Digit1: 0,
+      Digit2: 1,
+      Digit3: 2,
+      Digit4: 3,
+      Digit5: 4,
+      Digit6: 5,
+    };
       if (event.code in digitMap) {
         const idx = digitMap[event.code];
         if (idx < gameState.wormholes.length) {
@@ -469,12 +476,14 @@ function createWormholes(level = 1) {
   }
 
   const baseCycle = Math.max(2.6, 6.2 - (level - 2) * 0.7);
-  return [
+  const portals = [
     {
       id: "A1",
       pairId: "A2",
       x: 130,
       y: 130,
+      homeX: 130,
+      homeY: 130,
       radius: 34,
       stateIndex: 0,
       channel: 1,
@@ -483,6 +492,8 @@ function createWormholes(level = 1) {
       rotation: 0,
       rotSpeed: 1.8,
       pulsePhase: 0,
+      driftAmp: level >= 2 ? 28 : 0,
+      driftSpeed: 0.7,
       cooldown: 0,
     },
     {
@@ -490,6 +501,8 @@ function createWormholes(level = 1) {
       pairId: "A1",
       x: 670,
       y: 470,
+      homeX: 670,
+      homeY: 470,
       radius: 34,
       stateIndex: 1,
       channel: 2,
@@ -498,6 +511,8 @@ function createWormholes(level = 1) {
       rotation: 1.2,
       rotSpeed: -2.1,
       pulsePhase: 1.6,
+      driftAmp: level >= 2 ? 28 : 0,
+      driftSpeed: 0.85,
       cooldown: 0,
     },
     {
@@ -505,6 +520,8 @@ function createWormholes(level = 1) {
       pairId: "B2",
       x: 675,
       y: 135,
+      homeX: 675,
+      homeY: 135,
       radius: 32,
       stateIndex: 2,
       channel: 3,
@@ -513,6 +530,8 @@ function createWormholes(level = 1) {
       rotation: 2.4,
       rotSpeed: 2.3,
       pulsePhase: 3.1,
+      driftAmp: level >= 2 ? 24 : 0,
+      driftSpeed: 0.9,
       cooldown: 0,
     },
     {
@@ -520,6 +539,8 @@ function createWormholes(level = 1) {
       pairId: "B1",
       x: 135,
       y: 465,
+      homeX: 135,
+      homeY: 465,
       radius: 32,
       stateIndex: 3,
       channel: 4,
@@ -528,7 +549,68 @@ function createWormholes(level = 1) {
       rotation: 0.7,
       rotSpeed: -1.9,
       pulsePhase: 4.5,
+      driftAmp: level >= 2 ? 24 : 0,
+      driftSpeed: 0.75,
       cooldown: 0,
+    },
+  ];
+
+  // Add a 3rd wormhole pair (6 total) on Level 3+
+  if (level >= 3) {
+    portals.push(
+      {
+        id: "C1",
+        pairId: "C2",
+        x: 400,
+        y: 115,
+        homeX: 400,
+        homeY: 115,
+        radius: 30,
+        stateIndex: 0,
+        channel: 5,
+        cycleDuration: Math.max(2.2, baseCycle - 0.5),
+        cycleTimer: baseCycle * 0.4,
+        rotation: 0.4,
+        rotSpeed: 2.6,
+        pulsePhase: 2.2,
+        driftAmp: 36,
+        driftSpeed: 1.0,
+        cooldown: 0,
+      },
+      {
+        id: "C2",
+        pairId: "C1",
+        x: 400,
+        y: 495,
+        homeX: 400,
+        homeY: 495,
+        radius: 30,
+        stateIndex: 2,
+        channel: 6,
+        cycleDuration: Math.max(2.2, baseCycle - 0.4),
+        cycleTimer: baseCycle * 0.65,
+        rotation: 1.9,
+        rotSpeed: -2.5,
+        pulsePhase: 5.1,
+        driftAmp: 36,
+        driftSpeed: 1.05,
+        cooldown: 0,
+      }
+    );
+  }
+
+  return portals;
+}
+
+function createEnvSwitches(level = 1) {
+  if (level < 2) return [];
+  return [
+    {
+      x: 400,
+      y: 300,
+      radius: 16,
+      cooldown: 0,
+      pulsePhase: 0,
     },
   ];
 }
@@ -613,6 +695,7 @@ function resetGame(level = 1) {
     stars: createStars(),
     planets: createPlanets(),
     wormholes: createWormholes(level),
+    envSwitches: createEnvSwitches(level),
     selectedWormholeIndex: 0,
     asteroids: createAsteroids(Math.min(16, 3 + level * 2)),
     shootingStars: [],
@@ -995,6 +1078,12 @@ function updateWormholes(dt) {
     const speedBoost = state.isWarning || w.cycleTimer <= 1.8 ? 1.8 : 1;
     w.rotation += w.rotSpeed * speedBoost * dt;
 
+    // Slowly drift portal positions on Level 2+
+    if (w.driftAmp && w.homeX !== undefined) {
+      w.x = w.homeX + Math.sin(gameState.time * w.driftSpeed + w.pulsePhase) * w.driftAmp;
+      w.y = w.homeY + Math.cos(gameState.time * w.driftSpeed * 0.8 + w.pulsePhase) * w.driftAmp * 0.65;
+    }
+
     // Cycle indicator state unpredictably, scaling speed with difficulty tempo
     w.cycleTimer -= dt * tempo;
     if (w.cycleTimer <= 0) {
@@ -1129,6 +1218,45 @@ function checkCollisions() {
   }
 }
 
+function updateEnvSwitches(dt) {
+  const { player, envSwitches, safeRule, wormholes } = gameState;
+  if (!envSwitches || gameState.gameOver || gameState.levelComplete) return;
+
+  for (const sw of envSwitches) {
+    if (sw.cooldown > 0) {
+      sw.cooldown = Math.max(0, sw.cooldown - dt);
+      continue;
+    }
+
+    const dist = Math.hypot(player.x - sw.x, player.y - sw.y);
+    if (dist < player.radius + sw.radius) {
+      sw.cooldown = 6.0;
+      const safeCandidates = WORMHOLE_STATES.map((s, idx) => (!s.isWarning ? idx : -1)).filter(
+        (idx) => idx >= 0 && idx !== safeRule.stateIndex
+      );
+      safeRule.stateIndex =
+        safeCandidates[Math.floor(Math.random() * safeCandidates.length)];
+      safeRule.timer = safeRule.duration;
+      for (const w of wormholes) {
+        w.cycleTimer += 2.5;
+      }
+      gameState.score += 75;
+      playWarpDashSound();
+      const newState = WORMHOLE_STATES[safeRule.stateIndex];
+      showFeedback(`SWITCH! SAFE → ${newState.symbol} ${newState.name} (+75)`, newState.color);
+      spawnParticles(sw.x, sw.y, 16, {
+        minSpeed: 50,
+        maxSpeed: 160,
+        minSize: 2,
+        maxSize: 4,
+        minLife: 0.25,
+        maxLife: 0.5,
+        colors: [newState.color, "#ffffff", "#fbbf24"],
+      });
+    }
+  }
+}
+
 function update(dt) {
   gameState.time += dt;
   const { stars, galaxies, asteroids, particles, portals } = gameState;
@@ -1157,6 +1285,7 @@ function update(dt) {
     updatePlayer(dt);
   }
   updateWormholes(dt);
+  updateEnvSwitches(dt);
   checkCollisions();
 
   // Update particles
@@ -2031,6 +2160,45 @@ function renderHUD() {
   ctx.textAlign = "left";
 }
 
+function renderEnvSwitches(time) {
+  if (!gameState.envSwitches) return;
+  for (const sw of gameState.envSwitches) {
+    const active = sw.cooldown <= 0;
+    const pulse = 1 + Math.sin(time * 5 + sw.pulsePhase) * 0.12;
+    const r = sw.radius * pulse;
+
+    ctx.save();
+    ctx.translate(sw.x, sw.y);
+    ctx.globalAlpha = active ? 0.95 : 0.3;
+
+    const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, r * 2.2);
+    glow.addColorStop(0, active ? "rgba(251, 191, 36, 0.55)" : "rgba(148, 163, 184, 0.25)");
+    glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.rotate(time * (active ? 1.8 : 0.4));
+    ctx.strokeStyle = active ? "#fbbf24" : "#64748b";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(-r * 0.72, -r * 0.72, r * 1.44, r * 1.44);
+    ctx.fillStyle = active ? "#fef08a" : "#475569";
+    ctx.beginPath();
+    ctx.arc(0, 0, 5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.rotate(-time * (active ? 1.8 : 0.4));
+    ctx.fillStyle = active ? "#fbbf24" : "#94a3b8";
+    ctx.font = "bold 9px monospace";
+    ctx.textAlign = "center";
+    ctx.fillText(active ? "SWITCH" : `${Math.ceil(sw.cooldown)}s`, 0, r + 15);
+    ctx.textAlign = "left";
+
+    ctx.restore();
+  }
+}
+
 function render() {
   const { time, player, shakeTimer, shakeIntensity } = gameState;
   const offsetX = player.x - GAME_WIDTH / 2;
@@ -2048,6 +2216,7 @@ function render() {
   renderShootingStars();
   renderPlanets(time, offsetX, offsetY);
   renderWormholes(time);
+  renderEnvSwitches(time);
   renderWarpBeams();
   renderAsteroids();
   renderPortals();
