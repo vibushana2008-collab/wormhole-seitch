@@ -497,9 +497,14 @@ function resetGame() {
     time: 0,
     score: 0,
     streak: 0,
+    successfulJumps: 0,
+    failedAttempts: 0,
+    timeRemaining: 90,
     shields: 3,
     maxShields: 3,
+    warpCells: 100,
     gameOver: false,
+    gameOverReason: "",
     feedbackText: "",
     feedbackColor: "#34d399",
     feedbackTimer: 0,
@@ -833,8 +838,10 @@ function enterWormhole(w) {
 
   if (safe) {
     gameState.streak += 1;
+    gameState.successfulJumps += 1;
     const points = 100 * gameState.streak;
     gameState.score += points;
+    gameState.warpCells = Math.min(100, gameState.warpCells + 10);
     gameState.screenFlash = 0.28;
     gameState.screenFlashColor = "#34d399";
     if (gameState.streak % 3 === 0 && gameState.shields < gameState.maxShields) {
@@ -846,6 +853,7 @@ function enterWormhole(w) {
   } else {
     const penaltyPoints = Math.min(gameState.score, 50);
     gameState.score = Math.max(0, gameState.score - penaltyPoints);
+    gameState.failedAttempts += 1;
     gameState.shields = Math.max(0, gameState.shields - 1);
     gameState.streak = 0;
     gameState.shakeTimer = 0.38;
@@ -855,6 +863,7 @@ function enterWormhole(w) {
     gameState.screenFlashColor = "#f43f5e";
     if (gameState.shields <= 0) {
       gameState.gameOver = true;
+      gameState.gameOverReason = "SHIELDS DEPLETED";
       showFeedback("SHIELDS DEPLETED — PRESS R", "#f43f5e");
     } else {
       showFeedback(
@@ -1070,6 +1079,13 @@ function update(dt) {
   }
 
   if (!gameState.gameOver) {
+    gameState.timeRemaining = Math.max(0, gameState.timeRemaining - dt);
+    gameState.warpCells = Math.min(100, gameState.warpCells + dt * 4);
+    if (gameState.timeRemaining <= 0) {
+      gameState.gameOver = true;
+      gameState.gameOverReason = "TIME EXPIRED";
+      showFeedback("TIME EXPIRED — PRESS R", "#fbbf24");
+    }
     updatePlayer(dt);
   }
   updateWormholes(dt);
@@ -1756,10 +1772,34 @@ function renderPlayer(time) {
 }
 
 function renderHUD() {
-  const { player, safeRule, score, streak, shields, maxShields, feedbackText, feedbackColor, feedbackTimer, screenFlash, screenFlashColor, gameOver } = gameState;
+  const {
+    player,
+    safeRule,
+    score,
+    streak,
+    successfulJumps,
+    failedAttempts,
+    timeRemaining,
+    shields,
+    maxShields,
+    warpCells,
+    wormholes,
+    selectedWormholeIndex,
+    feedbackText,
+    feedbackColor,
+    feedbackTimer,
+    screenFlash,
+    screenFlashColor,
+    gameOver,
+    gameOverReason,
+  } = gameState;
+
   const ready = player.teleportCooldown <= 0;
   const pct = 1 - player.teleportCooldown / player.teleportMaxCooldown;
   const safeState = WORMHOLE_STATES[safeRule.stateIndex];
+  const selectedW = wormholes[selectedWormholeIndex];
+  const selectedState = selectedW ? WORMHOLE_STATES[selectedW.stateIndex] : null;
+  const selectedSafe = selectedW ? isWormholeSafe(selectedW) : false;
 
   // Screen flash on safe/unsafe jump
   if (screenFlash > 0) {
@@ -1770,32 +1810,62 @@ function renderHUD() {
     ctx.restore();
   }
 
-  // Top-left stats
-  ctx.fillStyle = "rgba(226, 232, 240, 0.85)";
-  ctx.font = "13px monospace";
-  ctx.fillText(
-    `Score: ${score}  Streak: x${Math.max(1, streak)}  Shields: ${"♥".repeat(shields)}${"♡".repeat(maxShields - shields)}`,
-    12,
-    24
-  );
-
-  // Teleport cooldown bar
-  ctx.fillStyle = "rgba(15, 23, 42, 0.6)";
-  ctx.fillRect(12, 34, 120, 8);
-  ctx.fillStyle = ready ? "#38bdf8" : "#c084fc";
-  ctx.fillRect(12, 34, 120 * pct, 8);
-  ctx.strokeStyle = "rgba(148, 163, 184, 0.5)";
+  // Top-left compact stats panel
+  ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
+  ctx.fillRect(10, 10, 260, 74);
+  ctx.strokeStyle = "rgba(56, 189, 248, 0.4)";
   ctx.lineWidth = 1;
-  ctx.strokeRect(12, 34, 120, 8);
+  ctx.strokeRect(10, 10, 260, 74);
+
+  ctx.fillStyle = "#e2e8f0";
+  ctx.font = "bold 12px monospace";
+  const mins = Math.floor(timeRemaining / 60);
+  const secs = Math.floor(timeRemaining % 60).toString().padStart(2, "0");
+  ctx.fillText(`SCORE: ${score}  (x${Math.max(1, streak)})`, 18, 28);
+
+  ctx.fillStyle = timeRemaining <= 15 ? "#f43f5e" : "#7dd3fc";
+  ctx.fillText(`TIME: ${mins}:${secs}`, 18, 45);
+
+  ctx.fillStyle = "#34d399";
+  ctx.fillText(`OK: ${successfulJumps}`, 120, 45);
+  ctx.fillStyle = "#f43f5e";
+  ctx.fillText(`FAIL: ${failedAttempts}`, 182, 45);
+
+  // Selected wormhole readout
+  if (selectedW && selectedState) {
+    ctx.fillStyle = selectedSafe ? "#34d399" : selectedState.isWarning ? "#f43f5e" : "#cbd5e1";
+    ctx.font = "11px monospace";
+    ctx.fillText(
+      `SEL: ${selectedW.id} ${selectedState.symbol} ${selectedSafe ? "SAFE" : selectedState.isWarning ? "DANGER" : "UNSAFE"}`,
+      18,
+      62
+    );
+  }
+
+  // Resources: Shields & Warp Energy
+  ctx.fillStyle = "#fb7185";
+  ctx.font = "11px monospace";
+  ctx.fillText(`SHLD: ${"♥".repeat(shields)}${"♡".repeat(maxShields - shields)}`, 18, 77);
+  ctx.fillStyle = ready ? "#38bdf8" : "#c084fc";
+  ctx.fillText(`WARP: ${Math.round(warpCells)}%`, 132, 77);
+
+  // Bottom-left compact warp cooldown bar
+  ctx.fillStyle = "rgba(15, 23, 42, 0.65)";
+  ctx.fillRect(10, GAME_HEIGHT - 22, 130, 8);
+  ctx.fillStyle = ready ? "#38bdf8" : "#c084fc";
+  ctx.fillRect(10, GAME_HEIGHT - 22, 130 * pct, 8);
+  ctx.strokeStyle = "rgba(148, 163, 184, 0.45)";
+  ctx.lineWidth = 1;
+  ctx.strokeRect(10, GAME_HEIGHT - 22, 130, 8);
 
   ctx.fillStyle = ready ? "#7dd3fc" : "#d8b4fe";
-  ctx.font = "11px monospace";
-  ctx.fillText(ready ? "WARP READY" : "RECHARGING", 140, 42);
+  ctx.font = "10px monospace";
+  ctx.fillText(ready ? "WARP READY" : "RECHARGING", 148, GAME_HEIGHT - 14);
 
   // Top-right active SAFE SIGNAL indicator panel
-  const boxW = 200;
+  const boxW = 205;
   const boxH = 44;
-  const boxX = GAME_WIDTH - boxW - 12;
+  const boxX = GAME_WIDTH - boxW - 10;
   const boxY = 10;
   ctx.fillStyle = "rgba(15, 23, 42, 0.78)";
   ctx.fillRect(boxX, boxY, boxW, boxH);
@@ -1819,24 +1889,28 @@ function renderHUD() {
   if (feedbackTimer > 0 && !gameOver) {
     ctx.globalAlpha = Math.min(1, feedbackTimer);
     ctx.fillStyle = feedbackColor;
-    ctx.font = "bold 16px monospace";
+    ctx.font = "bold 15px monospace";
     ctx.fillText(feedbackText, GAME_WIDTH / 2, 38);
     ctx.globalAlpha = 1;
   }
 
   // Game Over overlay
   if (gameOver) {
-    ctx.fillStyle = "rgba(2, 6, 23, 0.72)";
+    ctx.fillStyle = "rgba(2, 6, 23, 0.74)";
     ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
-    ctx.fillStyle = "#f43f5e";
+    ctx.fillStyle = gameOverReason === "TIME EXPIRED" ? "#fbbf24" : "#f43f5e";
     ctx.font = "bold 36px monospace";
-    ctx.fillText("SHIELDS DEPLETED", GAME_WIDTH / 2, GAME_HEIGHT / 2 - 20);
+    ctx.fillText(gameOverReason || "GAME OVER", GAME_WIDTH / 2, GAME_HEIGHT / 2 - 28);
     ctx.fillStyle = "#e2e8f0";
     ctx.font = "18px monospace";
-    ctx.fillText(`Final Score: ${score}`, GAME_WIDTH / 2, GAME_HEIGHT / 2 + 18);
+    ctx.fillText(
+      `Final Score: ${score}  |  OK: ${successfulJumps}  FAIL: ${failedAttempts}`,
+      GAME_WIDTH / 2,
+      GAME_HEIGHT / 2 + 12
+    );
     ctx.fillStyle = "#7dd3fc";
     ctx.font = "14px monospace";
-    ctx.fillText("Press R to restart", GAME_WIDTH / 2, GAME_HEIGHT / 2 + 52);
+    ctx.fillText("Press R to restart", GAME_WIDTH / 2, GAME_HEIGHT / 2 + 50);
   }
 
   ctx.textAlign = "left";
