@@ -48,7 +48,7 @@ function setupInput() {
       resetGame(gameState.level || 1);
     }
     if (event.code === "KeyN" && gameState.levelComplete) {
-      resetGame(2);
+      resetGame(gameState.level + 1);
     }
 
     // Wormhole keyboard selection (1-4, Tab to cycle, Enter to jump)
@@ -447,6 +447,7 @@ function createWormholes(level = 1) {
     ];
   }
 
+  const baseCycle = Math.max(2.6, 6.2 - (level - 2) * 0.7);
   return [
     {
       id: "A1",
@@ -456,8 +457,8 @@ function createWormholes(level = 1) {
       radius: 34,
       stateIndex: 0,
       channel: 1,
-      cycleDuration: 5.5,
-      cycleTimer: 5.5,
+      cycleDuration: baseCycle,
+      cycleTimer: baseCycle,
       rotation: 0,
       rotSpeed: 1.8,
       pulsePhase: 0,
@@ -471,8 +472,8 @@ function createWormholes(level = 1) {
       radius: 34,
       stateIndex: 1,
       channel: 2,
-      cycleDuration: 6.2,
-      cycleTimer: 4.1,
+      cycleDuration: baseCycle + 0.5,
+      cycleTimer: baseCycle * 0.72,
       rotation: 1.2,
       rotSpeed: -2.1,
       pulsePhase: 1.6,
@@ -486,8 +487,8 @@ function createWormholes(level = 1) {
       radius: 32,
       stateIndex: 2,
       channel: 3,
-      cycleDuration: 5.0,
-      cycleTimer: 3.0,
+      cycleDuration: Math.max(2.4, baseCycle - 0.3),
+      cycleTimer: baseCycle * 0.55,
       rotation: 2.4,
       rotSpeed: 2.3,
       pulsePhase: 3.1,
@@ -501,8 +502,8 @@ function createWormholes(level = 1) {
       radius: 32,
       stateIndex: 3,
       channel: 4,
-      cycleDuration: 6.0,
-      cycleTimer: 4.8,
+      cycleDuration: baseCycle + 0.3,
+      cycleTimer: baseCycle * 0.85,
       rotation: 0.7,
       rotSpeed: -1.9,
       pulsePhase: 4.5,
@@ -533,7 +534,7 @@ let lastTimestamp = 0;
 function resetGame(level = 1) {
   gameState = {
     level,
-    levelGoal: level === 1 ? 3 : 999,
+    levelGoal: 3 + (level - 1) * 2,
     levelComplete: false,
     time: 0,
     score: 0,
@@ -592,7 +593,7 @@ function resetGame(level = 1) {
     planets: createPlanets(),
     wormholes: createWormholes(level),
     selectedWormholeIndex: 0,
-    asteroids: createAsteroids(level === 1 ? 5 : 11),
+    asteroids: createAsteroids(Math.min(16, 3 + level * 2)),
     shootingStars: [],
     shootingStarTimer: randomRange(1.5, 4.0),
   };
@@ -885,9 +886,9 @@ function enterWormhole(w) {
     gameState.warpCells = Math.min(100, gameState.warpCells + 10);
     gameState.screenFlash = 0.28;
     gameState.screenFlashColor = "#34d399";
-    if (gameState.level === 1 && gameState.successfulJumps >= gameState.levelGoal) {
+    if (gameState.successfulJumps >= gameState.levelGoal) {
       gameState.levelComplete = true;
-      showFeedback("LEVEL 1 COMPLETE! PRESS N FOR LEVEL 2", "#34d399");
+      showFeedback(`LEVEL ${gameState.level} COMPLETE! PRESS N`, "#34d399");
     } else if (gameState.streak % 3 === 0 && gameState.shields < gameState.maxShields) {
       gameState.shields += 1;
       showFeedback(`SAFE TRAVEL! +${points}  +1 SHIELD`, "#34d399");
@@ -944,7 +945,7 @@ function enterWormhole(w) {
 
 function getDifficultyMultiplier() {
   if (gameState.level === 1) return 1.0;
-  return Math.min(2.2, 1 + gameState.score / 1200 + gameState.streak * 0.08);
+  return Math.min(2.6, 1 + (gameState.level - 1) * 0.2 + gameState.score / 1200 + gameState.streak * 0.06);
 }
 
 function updateWormholes(dt) {
@@ -1962,20 +1963,28 @@ function renderHUD() {
     ctx.fillText("Goal: Make 3 safe jumps", gx + 10, gy + 80);
   }
 
-  // Level 1 complete overlay
+  // Level complete overlay
   if (gameState.levelComplete) {
     ctx.fillStyle = "rgba(2, 6, 23, 0.72)";
     ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
     ctx.textAlign = "center";
     ctx.fillStyle = "#34d399";
     ctx.font = "bold 34px monospace";
-    ctx.fillText("LEVEL 1 COMPLETE!", GAME_WIDTH / 2, GAME_HEIGHT / 2 - 26);
+    ctx.fillText(`LEVEL ${gameState.level} COMPLETE!`, GAME_WIDTH / 2, GAME_HEIGHT / 2 - 26);
     ctx.fillStyle = "#e2e8f0";
     ctx.font = "17px monospace";
-    ctx.fillText(`Score: ${score}  |  3 Safe Jumps Completed`, GAME_WIDTH / 2, GAME_HEIGHT / 2 + 12);
+    ctx.fillText(
+      `Score: ${score}  |  ${gameState.levelGoal} Safe Jumps Completed`,
+      GAME_WIDTH / 2,
+      GAME_HEIGHT / 2 + 12
+    );
     ctx.fillStyle = "#7dd3fc";
     ctx.font = "14px monospace";
-    ctx.fillText("Press N for Level 2  or  R to replay", GAME_WIDTH / 2, GAME_HEIGHT / 2 + 48);
+    ctx.fillText(
+      `Press N for Level ${gameState.level + 1}  or  R to replay`,
+      GAME_WIDTH / 2,
+      GAME_HEIGHT / 2 + 48
+    );
   }
 
   // Game Over overlay
