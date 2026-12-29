@@ -606,11 +606,40 @@ function createEnvSwitches(level = 1) {
   if (level < 2) return [];
   return [
     {
+      id: "SIGNAL",
+      label: "SIGNAL",
       x: 400,
       y: 300,
-      radius: 16,
+      radius: 15,
+      color: "#fbbf24",
+      glowRgba: "251, 191, 36",
       cooldown: 0,
+      maxCooldown: 6.0,
       pulsePhase: 0,
+    },
+    {
+      id: "GATE",
+      label: "GATE",
+      x: 280,
+      y: 220,
+      radius: 14,
+      color: "#38bdf8",
+      glowRgba: "56, 189, 248",
+      cooldown: 0,
+      maxCooldown: 4.0,
+      pulsePhase: 2.1,
+    },
+    {
+      id: "SYNC",
+      label: "SYNC",
+      x: 520,
+      y: 380,
+      radius: 14,
+      color: "#a855f7",
+      glowRgba: "168, 85, 247",
+      cooldown: 0,
+      maxCooldown: 10.0,
+      pulsePhase: 4.2,
     },
   ];
 }
@@ -696,6 +725,7 @@ function resetGame(level = 1) {
     planets: createPlanets(),
     wormholes: createWormholes(level),
     envSwitches: createEnvSwitches(level),
+    barrierOpen: true,
     selectedWormholeIndex: 0,
     asteroids: createAsteroids(Math.min(16, 3 + level * 2)),
     shootingStars: [],
@@ -1230,29 +1260,65 @@ function updateEnvSwitches(dt) {
 
     const dist = Math.hypot(player.x - sw.x, player.y - sw.y);
     if (dist < player.radius + sw.radius) {
-      sw.cooldown = 6.0;
-      const safeCandidates = WORMHOLE_STATES.map((s, idx) => (!s.isWarning ? idx : -1)).filter(
-        (idx) => idx >= 0 && idx !== safeRule.stateIndex
-      );
-      safeRule.stateIndex =
-        safeCandidates[Math.floor(Math.random() * safeCandidates.length)];
-      safeRule.timer = safeRule.duration;
-      for (const w of wormholes) {
-        w.cycleTimer += 2.5;
-      }
-      gameState.score += 75;
+      sw.cooldown = sw.maxCooldown;
       playWarpDashSound();
-      const newState = WORMHOLE_STATES[safeRule.stateIndex];
-      showFeedback(`SWITCH! SAFE → ${newState.symbol} ${newState.name} (+75)`, newState.color);
-      spawnParticles(sw.x, sw.y, 16, {
-        minSpeed: 50,
-        maxSpeed: 160,
-        minSize: 2,
-        maxSize: 4,
-        minLife: 0.25,
-        maxLife: 0.5,
-        colors: [newState.color, "#ffffff", "#fbbf24"],
-      });
+
+      if (sw.id === "SIGNAL") {
+        const safeCandidates = WORMHOLE_STATES.map((s, idx) => (!s.isWarning ? idx : -1)).filter(
+          (idx) => idx >= 0 && idx !== safeRule.stateIndex
+        );
+        safeRule.stateIndex =
+          safeCandidates[Math.floor(Math.random() * safeCandidates.length)];
+        safeRule.timer = safeRule.duration;
+        for (const w of wormholes) {
+          w.cycleTimer += 2.5;
+        }
+        gameState.score += 75;
+        const newState = WORMHOLE_STATES[safeRule.stateIndex];
+        showFeedback(`SIGNAL → ${newState.symbol} ${newState.name} (+75)`, newState.color);
+        spawnParticles(sw.x, sw.y, 16, {
+          minSpeed: 50,
+          maxSpeed: 160,
+          minSize: 2,
+          maxSize: 4,
+          minLife: 0.25,
+          maxLife: 0.5,
+          colors: [newState.color, "#ffffff", "#fbbf24"],
+        });
+      } else if (sw.id === "GATE") {
+        gameState.barrierOpen = !gameState.barrierOpen;
+        gameState.score += 50;
+        showFeedback(
+          gameState.barrierOpen ? "PATHWAY OPEN (+50)" : "PATHWAY SEALED",
+          gameState.barrierOpen ? "#38bdf8" : "#f43f5e"
+        );
+        spawnParticles(sw.x, sw.y, 14, {
+          minSpeed: 40,
+          maxSpeed: 140,
+          minSize: 2,
+          maxSize: 3.8,
+          minLife: 0.22,
+          maxLife: 0.45,
+          colors: ["#38bdf8", "#7dd3fc", "#ffffff"],
+        });
+      } else if (sw.id === "SYNC") {
+        for (const w of wormholes) {
+          w.stateIndex = safeRule.stateIndex;
+          w.cycleTimer = Math.max(w.cycleTimer, 4.5);
+        }
+        gameState.score += 50;
+        const safeState = WORMHOLE_STATES[safeRule.stateIndex];
+        showFeedback(`PORTALS SYNCED → ${safeState.symbol} (+50)`, "#a855f7");
+        spawnParticles(sw.x, sw.y, 18, {
+          minSpeed: 60,
+          maxSpeed: 170,
+          minSize: 2,
+          maxSize: 4.2,
+          minLife: 0.25,
+          maxLife: 0.5,
+          colors: ["#a855f7", safeState.color, "#ffffff"],
+        });
+      }
     }
   }
 }
@@ -2162,17 +2228,35 @@ function renderHUD() {
 
 function renderEnvSwitches(time) {
   if (!gameState.envSwitches) return;
+
+  // Draw optional pathway barrier controlled by GATE switch (Level 2+)
+  if (gameState.level >= 2 && !gameState.barrierOpen) {
+    ctx.save();
+    ctx.strokeStyle = "#f43f5e";
+    ctx.lineWidth = 4;
+    ctx.setLineDash([12, 8]);
+    ctx.globalAlpha = 0.65 + 0.2 * Math.sin(time * 8);
+    ctx.beginPath();
+    ctx.moveTo(GAME_WIDTH / 2, 160);
+    ctx.lineTo(GAME_WIDTH / 2, 440);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
   for (const sw of gameState.envSwitches) {
     const active = sw.cooldown <= 0;
     const pulse = 1 + Math.sin(time * 5 + sw.pulsePhase) * 0.12;
     const r = sw.radius * pulse;
+    const color = sw.color || "#fbbf24";
+    const glowRgba = sw.glowRgba || "251, 191, 36";
 
     ctx.save();
     ctx.translate(sw.x, sw.y);
-    ctx.globalAlpha = active ? 0.95 : 0.3;
+    ctx.globalAlpha = active ? 0.95 : 0.32;
 
     const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, r * 2.2);
-    glow.addColorStop(0, active ? "rgba(251, 191, 36, 0.55)" : "rgba(148, 163, 184, 0.25)");
+    glow.addColorStop(0, active ? `rgba(${glowRgba}, 0.55)` : "rgba(148, 163, 184, 0.25)");
     glow.addColorStop(1, "rgba(0, 0, 0, 0)");
     ctx.fillStyle = glow;
     ctx.beginPath();
@@ -2180,19 +2264,19 @@ function renderEnvSwitches(time) {
     ctx.fill();
 
     ctx.rotate(time * (active ? 1.8 : 0.4));
-    ctx.strokeStyle = active ? "#fbbf24" : "#64748b";
+    ctx.strokeStyle = active ? color : "#64748b";
     ctx.lineWidth = 2;
     ctx.strokeRect(-r * 0.72, -r * 0.72, r * 1.44, r * 1.44);
-    ctx.fillStyle = active ? "#fef08a" : "#475569";
+    ctx.fillStyle = active ? "#ffffff" : "#475569";
     ctx.beginPath();
     ctx.arc(0, 0, 5, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.rotate(-time * (active ? 1.8 : 0.4));
-    ctx.fillStyle = active ? "#fbbf24" : "#94a3b8";
+    ctx.fillStyle = active ? color : "#94a3b8";
     ctx.font = "bold 9px monospace";
     ctx.textAlign = "center";
-    ctx.fillText(active ? "SWITCH" : `${Math.ceil(sw.cooldown)}s`, 0, r + 15);
+    ctx.fillText(active ? sw.label : `${Math.ceil(sw.cooldown)}s`, 0, r + 15);
     ctx.textAlign = "left";
 
     ctx.restore();
