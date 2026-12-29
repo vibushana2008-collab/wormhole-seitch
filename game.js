@@ -602,6 +602,23 @@ function createWormholes(level = 1) {
   return portals;
 }
 
+function createHazards(level = 1) {
+  if (level < 2) return [];
+  const count = Math.min(3, level - 1);
+  const list = [];
+  for (let i = 0; i < count; i++) {
+    list.push({
+      x: randomRange(180, GAME_WIDTH - 180),
+      y: randomRange(140, GAME_HEIGHT - 140),
+      vx: randomRange(-36, 36) || 18,
+      vy: randomRange(-28, 28) || -14,
+      radius: randomRange(28, 36),
+      pulsePhase: i * 1.9,
+    });
+  }
+  return list;
+}
+
 function createEnvSwitches(level = 1) {
   if (level < 2) return [];
   return [
@@ -731,6 +748,7 @@ function resetGame(level = 1) {
     planets: createPlanets(),
     wormholes: createWormholes(level),
     envSwitches: createEnvSwitches(level),
+    hazards: createHazards(level),
     barrierOpen: true,
     selectedWormholeIndex: 0,
     asteroids: createAsteroids(Math.min(16, 3 + level * 2)),
@@ -1015,6 +1033,11 @@ function enterWormhole(w) {
   const isTeleporting =
     player.animState === "teleport-out" || player.animState === "teleport-in";
   if (gameState.gameOver || gameState.levelComplete || isTeleporting || w.cooldown > 0) return;
+  if (w.closedTimer > 0) {
+    showFeedback(`${w.id} TEMPORARILY CLOSED!`, "#94a3b8");
+    playDangerSound();
+    return;
+  }
 
   const target = wormholes.find((other) => other.id === w.pairId);
   if (!target) return;
@@ -1132,6 +1155,10 @@ function updateWormholes(dt) {
       w.y = w.homeY + Math.cos(gameState.time * w.driftSpeed * 0.8 + w.pulsePhase) * w.driftAmp * 0.65;
     }
 
+    if (w.closedTimer > 0) {
+      w.closedTimer = Math.max(0, w.closedTimer - dt);
+    }
+
     // Cycle indicator state unpredictably, scaling speed with difficulty tempo
     w.cycleTimer -= dt * tempo;
     if (w.cycleTimer <= 0) {
@@ -1142,6 +1169,11 @@ function updateWormholes(dt) {
       w.stateIndex = nextIndex;
       w.channel = (w.channel % 9) + 1;
       w.cycleTimer = Math.max(2.6, w.cycleDuration * randomRange(0.72, 1.15));
+
+      // Occasional temporary portal closure on Level 2+
+      if (gameState.level >= 2 && Math.random() < 0.22) {
+        w.closedTimer = 2.6;
+      }
 
       const nextState = WORMHOLE_STATES[w.stateIndex];
       spawnParticles(w.x, w.y, 12, {
@@ -1338,6 +1370,40 @@ function updateEnvSwitches(dt) {
   }
 }
 
+function updateHazards(dt) {
+  const { player, hazards } = gameState;
+  if (!hazards) return;
+  for (const h of hazards) {
+    h.x += h.vx * dt;
+    h.y += h.vy * dt;
+    if (h.x < h.radius + 40 || h.x > GAME_WIDTH - h.radius - 40) h.vx *= -1;
+    if (h.y < h.radius + 60 || h.y > GAME_HEIGHT - h.radius - 40) h.vy *= -1;
+
+    if (gameState.gameOver || gameState.levelComplete || player.hitCooldown > 0) continue;
+    const isTeleporting =
+      player.animState === "teleport-out" || player.animState === "teleport-in";
+    if (isTeleporting) continue;
+
+    if (Math.hypot(player.x - h.x, player.y - h.y) < player.radius + h.radius * 0.78) {
+      player.hitCooldown = 1.1;
+      gameState.shields = Math.max(0, gameState.shields - 1);
+      gameState.streak = 0;
+      gameState.shakeTimer = 0.3;
+      gameState.shakeIntensity = 7;
+      gameState.screenFlash = 0.4;
+      gameState.screenFlashColor = "#f97316";
+      playDangerSound();
+      if (gameState.shields <= 0) {
+        gameState.gameOver = true;
+        gameState.gameOverReason = "HAZARD DAMAGE";
+        showFeedback("HAZARD DESTRUCTION — PRESS R", "#f43f5e");
+      } else {
+        showFeedback("RADIATION HAZARD! -1 SHIELD", "#f97316");
+      }
+    }
+  }
+}
+
 function update(dt) {
   gameState.time += dt;
   const { stars, galaxies, asteroids, particles, portals } = gameState;
@@ -1366,6 +1432,7 @@ function update(dt) {
   }
   updateWormholes(dt);
   updateEnvSwitches(dt);
+  updateHazards(dt);
   checkCollisions();
 
   // Update particles
@@ -1841,9 +1908,19 @@ function renderWormholes(time) {
     const countdown = Math.ceil(w.cycleTimer);
     ctx.fillText(`[${idx + 1}] ${w.id} #${w.channel} (${countdown}s)`, 0, r + 22);
 
-    ctx.fillStyle = safe ? "#34d399" : state.isWarning ? "#f43f5e" : "#94a3b8";
+    ctx.fillStyle = w.closedTimer > 0 ? "#64748b" : safe ? "#34d399" : state.isWarning ? "#f43f5e" : "#94a3b8";
     ctx.font = "bold 10px monospace";
-    ctx.fillText(safe ? "● SAFE" : state.isWarning ? "✕ DANGER" : "○ UNSAFE", 0, r + 35);
+    ctx.fillText(
+      w.closedTimer > 0
+        ? `CLOSED ${w.closedTimer.toFixed(1)}s`
+        : safe
+          ? "● SAFE"
+          : state.isWarning
+            ? "✕ DANGER"
+            : "○ UNSAFE",
+      0,
+      r + 35
+    );
 
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
@@ -2309,6 +2386,39 @@ function renderEnvSwitches(time) {
   }
 }
 
+function renderHazards(time) {
+  if (!gameState.hazards) return;
+  for (const h of gameState.hazards) {
+    const pulse = 1 + Math.sin(time * 4.5 + h.pulsePhase) * 0.1;
+    const r = h.radius * pulse;
+    ctx.save();
+    ctx.translate(h.x, h.y);
+    const grad = ctx.createRadialGradient(0, 0, r * 0.15, 0, 0, r);
+    grad.addColorStop(0, "rgba(249, 115, 22, 0.5)");
+    grad.addColorStop(0.65, "rgba(244, 63, 94, 0.25)");
+    grad.addColorStop(1, "rgba(244, 63, 94, 0)");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = "rgba(249, 115, 22, 0.65)";
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 6]);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.85, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = "#fdba74";
+    ctx.font = "bold 9px monospace";
+    ctx.textAlign = "center";
+    ctx.fillText("☢ HAZARD", 0, 4);
+    ctx.textAlign = "left";
+    ctx.restore();
+  }
+}
+
 function render() {
   const { time, player, shakeTimer, shakeIntensity } = gameState;
   const offsetX = player.x - GAME_WIDTH / 2;
@@ -2327,6 +2437,7 @@ function render() {
   renderPlanets(time, offsetX, offsetY);
   renderWormholes(time);
   renderEnvSwitches(time);
+  renderHazards(time);
   renderWarpBeams();
   renderAsteroids();
   renderPortals();
