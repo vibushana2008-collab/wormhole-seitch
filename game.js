@@ -27,8 +27,12 @@ function setupInput() {
     if (PREVENT_DEFAULT_KEYS.has(event.code)) {
       event.preventDefault();
     }
+    const wasPressed = keys[event.code];
     keys[event.code] = true;
 
+    if (event.code === "Space" && !wasPressed) {
+      triggerTeleport();
+    }
     if (event.code === "KeyR") {
       resetGame();
     }
@@ -232,11 +236,24 @@ function resetGame() {
     player: {
       x: GAME_WIDTH / 2,
       y: GAME_HEIGHT / 2,
-      radius: 16,
-      speed: 260,
-      color: "#38bdf8",
+      radius: 18,
+      speed: 270,
+      angle: -Math.PI / 2, // pointing up
+      isMoving: false,
+      animState: "idle", // "idle" | "moving" | "teleport-out" | "teleport-in"
+      thrustPower: 0,
+      bankAmount: 0,
+      teleportTimer: 0,
+      teleportDurationOut: 0.18,
+      teleportDurationIn: 0.24,
+      teleportCooldown: 0,
+      teleportMaxCooldown: 0.85,
+      teleportDistance: 170,
+      teleportOrigin: { x: GAME_WIDTH / 2, y: GAME_HEIGHT / 2 },
+      teleportTarget: { x: GAME_WIDTH / 2, y: GAME_HEIGHT / 2 },
     },
-    actionActive: false,
+    particles: [],
+    portals: [],
     nebulae: createNebulae(),
     galaxies: createGalaxies(),
     stars: createStars(),
@@ -255,33 +272,219 @@ function init() {
 }
 
 // ============================================================================
-// Update Logic
+// Teleportation & Particle Helpers
 // ============================================================================
-function update(dt) {
-  gameState.time += dt;
-  const { player, stars, galaxies, asteroids } = gameState;
+function spawnParticles(x, y, count, options) {
+  for (let i = 0; i < count; i++) {
+    const angle = options.angle !== undefined
+      ? options.angle + randomRange(-options.spread, options.spread)
+      : Math.random() * Math.PI * 2;
+    const speed = randomRange(options.minSpeed, options.maxSpeed);
+    gameState.particles.push({
+      x,
+      y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      size: randomRange(options.minSize, options.maxSize),
+      color: options.colors[Math.floor(Math.random() * options.colors.length)],
+      life: 0,
+      maxLife: randomRange(options.minLife, options.maxLife),
+    });
+  }
+}
 
+function spawnPortal(x, y, color) {
+  gameState.portals.push({
+    x,
+    y,
+    radius: 8,
+    maxRadius: 52,
+    rotation: 0,
+    color,
+    life: 0,
+    maxLife: 0.42,
+  });
+}
+
+function triggerTeleport() {
+  const { player } = gameState;
+  if (player.animState === "teleport-out" || player.animState === "teleport-in") return;
+  if (player.teleportCooldown > 0) return;
+
+  // Determine direction from movement keys, or fall back to facing angle
   let dx = 0;
   let dy = 0;
-
   if (keys["ArrowLeft"] || keys["KeyA"]) dx -= 1;
   if (keys["ArrowRight"] || keys["KeyD"]) dx += 1;
   if (keys["ArrowUp"] || keys["KeyW"]) dy -= 1;
   if (keys["ArrowDown"] || keys["KeyS"]) dy += 1;
 
-  if (dx !== 0 && dy !== 0) {
-    const inv = 1 / Math.SQRT2;
-    dx *= inv;
-    dy *= inv;
+  let dirX, dirY;
+  if (dx !== 0 || dy !== 0) {
+    const len = Math.hypot(dx, dy);
+    dirX = dx / len;
+    dirY = dy / len;
+    player.angle = Math.atan2(dirY, dirX);
+  } else {
+    dirX = Math.cos(player.angle);
+    dirY = Math.sin(player.angle);
   }
 
-  player.x += dx * player.speed * dt;
-  player.y += dy * player.speed * dt;
+  const targetX = Math.max(
+    player.radius + 10,
+    Math.min(GAME_WIDTH - player.radius - 10, player.x + dirX * player.teleportDistance)
+  );
+  const targetY = Math.max(
+    player.radius + 10,
+    Math.min(GAME_HEIGHT - player.radius - 10, player.y + dirY * player.teleportDistance)
+  );
 
-  player.x = Math.max(player.radius, Math.min(GAME_WIDTH - player.radius, player.x));
-  player.y = Math.max(player.radius, Math.min(GAME_HEIGHT - player.radius, player.y));
+  player.teleportOrigin = { x: player.x, y: player.y };
+  player.teleportTarget = { x: targetX, y: targetY };
+  player.animState = "teleport-out";
+  player.teleportTimer = player.teleportDurationOut;
+  player.teleportCooldown = player.teleportMaxCooldown;
 
-  gameState.actionActive = Boolean(keys["Space"]);
+  spawnPortal(player.x, player.y, "#c084fc");
+  spawnParticles(player.x, player.y, 18, {
+    minSpeed: 50,
+    maxSpeed: 180,
+    minSize: 2,
+    maxSize: 4.5,
+    minLife: 0.25,
+    maxLife: 0.55,
+    colors: ["#c084fc", "#38bdf8", "#f472b6", "#e0f2fe"],
+  });
+}
+
+// ============================================================================
+// Update Logic
+// ============================================================================
+function normalizeAngleDiff(target, current) {
+  let diff = target - current;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return diff;
+}
+
+function updatePlayer(dt) {
+  const { player } = gameState;
+
+  if (player.teleportCooldown > 0) {
+    player.teleportCooldown = Math.max(0, player.teleportCooldown - dt);
+  }
+
+  // Handle teleport animation states
+  if (player.animState === "teleport-out") {
+    player.teleportTimer -= dt;
+    if (player.teleportTimer <= 0) {
+      player.x = player.teleportTarget.x;
+      player.y = player.teleportTarget.y;
+      player.animState = "teleport-in";
+      player.teleportTimer = player.teleportDurationIn;
+      spawnPortal(player.x, player.y, "#38bdf8");
+      spawnParticles(player.x, player.y, 20, {
+        minSpeed: 60,
+        maxSpeed: 210,
+        minSize: 2,
+        maxSize: 5,
+        minLife: 0.28,
+        maxLife: 0.6,
+        colors: ["#38bdf8", "#7dd3fc", "#f0abfc", "#ffffff"],
+      });
+    }
+    return;
+  }
+
+  if (player.animState === "teleport-in") {
+    player.teleportTimer -= dt;
+    if (player.teleportTimer <= 0) {
+      player.animState = "idle";
+      player.teleportTimer = 0;
+    }
+    return;
+  }
+
+  // Standard movement
+  let dx = 0;
+  let dy = 0;
+  if (keys["ArrowLeft"] || keys["KeyA"]) dx -= 1;
+  if (keys["ArrowRight"] || keys["KeyD"]) dx += 1;
+  if (keys["ArrowUp"] || keys["KeyW"]) dy -= 1;
+  if (keys["ArrowDown"] || keys["KeyS"]) dy += 1;
+
+  player.isMoving = dx !== 0 || dy !== 0;
+  player.animState = player.isMoving ? "moving" : "idle";
+
+  if (player.isMoving) {
+    const len = Math.hypot(dx, dy);
+    dx /= len;
+    dy /= len;
+
+    player.x += dx * player.speed * dt;
+    player.y += dy * player.speed * dt;
+
+    player.x = Math.max(player.radius + 6, Math.min(GAME_WIDTH - player.radius - 6, player.x));
+    player.y = Math.max(player.radius + 6, Math.min(GAME_HEIGHT - player.radius - 6, player.y));
+
+    const targetAngle = Math.atan2(dy, dx);
+    const diff = normalizeAngleDiff(targetAngle, player.angle);
+    player.angle += diff * Math.min(1, dt * 12);
+    player.bankAmount += (Math.max(-1, Math.min(1, diff * 1.4)) - player.bankAmount) * Math.min(1, dt * 10);
+    player.thrustPower += (1 - player.thrustPower) * Math.min(1, dt * 12);
+
+    // Emit thruster exhaust particles
+    if (Math.random() < 0.85) {
+      const exhaustX = player.x - Math.cos(player.angle) * (player.radius + 3);
+      const exhaustY = player.y - Math.sin(player.angle) * (player.radius + 3);
+      spawnParticles(exhaustX, exhaustY, 1, {
+        angle: player.angle + Math.PI,
+        spread: 0.32,
+        minSpeed: 60,
+        maxSpeed: 150,
+        minSize: 1.8,
+        maxSize: 4.0,
+        minLife: 0.16,
+        maxLife: 0.32,
+        colors: ["#38bdf8", "#7dd3fc", "#f0abfc", "#fef08a"],
+      });
+    }
+  } else {
+    player.thrustPower += (0 - player.thrustPower) * Math.min(1, dt * 8);
+    player.bankAmount += (0 - player.bankAmount) * Math.min(1, dt * 8);
+  }
+}
+
+function update(dt) {
+  gameState.time += dt;
+  const { stars, galaxies, asteroids, particles, portals } = gameState;
+
+  updatePlayer(dt);
+
+  // Update particles
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vx *= 0.96;
+    p.vy *= 0.96;
+    p.life += dt;
+    if (p.life >= p.maxLife) {
+      particles.splice(i, 1);
+    }
+  }
+
+  // Update teleport portals
+  for (let i = portals.length - 1; i >= 0; i--) {
+    const portal = portals[i];
+    portal.life += dt;
+    portal.rotation += 7 * dt;
+    const progress = portal.life / portal.maxLife;
+    portal.radius = portal.maxRadius * Math.sin(progress * Math.PI);
+    if (portal.life >= portal.maxLife) {
+      portals.splice(i, 1);
+    }
+  }
 
   // Drift stars gently downward-left
   for (const star of stars) {
@@ -345,7 +548,6 @@ function renderBackground(time) {
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
 
-  // Animated cosmic nebula clouds
   for (const n of gameState.nebulae) {
     const nx = n.x + Math.sin(time * 0.18 + n.phase) * n.driftX * 6;
     const ny = n.y + Math.cos(time * 0.14 + n.phase) * n.driftY * 6;
@@ -371,7 +573,6 @@ function renderGalaxies() {
     ctx.scale(1, g.tilt);
     ctx.rotate(g.rotation);
 
-    // Outer halo
     const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, g.radius * 1.6);
     halo.addColorStop(0, g.armColor);
     halo.addColorStop(1, "rgba(0, 0, 0, 0)");
@@ -380,7 +581,6 @@ function renderGalaxies() {
     ctx.arc(0, 0, g.radius * 1.6, 0, Math.PI * 2);
     ctx.fill();
 
-    // Spiral arms
     ctx.strokeStyle = g.armColor;
     ctx.lineWidth = 3;
     for (let arm = 0; arm < 2; arm++) {
@@ -397,7 +597,6 @@ function renderGalaxies() {
       ctx.stroke();
     }
 
-    // Bright galactic core
     const core = ctx.createRadialGradient(0, 0, 0, 0, 0, g.radius * 0.45);
     core.addColorStop(0, g.coreColor);
     core.addColorStop(0.5, g.armColor);
@@ -455,7 +654,6 @@ function renderPlanets(time, offsetX, offsetY) {
     ctx.save();
     ctx.translate(px, py);
 
-    // Atmosphere glow
     const glow = ctx.createRadialGradient(0, 0, p.radius * 0.85, 0, 0, p.radius * 1.45);
     glow.addColorStop(0, p.glowColor);
     glow.addColorStop(1, "rgba(0, 0, 0, 0)");
@@ -464,7 +662,6 @@ function renderPlanets(time, offsetX, offsetY) {
     ctx.arc(0, 0, p.radius * 1.45, 0, Math.PI * 2);
     ctx.fill();
 
-    // Back half of ring
     if (p.hasRings) {
       ctx.save();
       ctx.rotate(p.ringTilt);
@@ -476,7 +673,6 @@ function renderPlanets(time, offsetX, offsetY) {
       ctx.restore();
     }
 
-    // Planet body clipped
     ctx.save();
     ctx.beginPath();
     ctx.arc(0, 0, p.radius, 0, Math.PI * 2);
@@ -495,7 +691,6 @@ function renderPlanets(time, offsetX, offsetY) {
     ctx.fillStyle = bodyGrad;
     ctx.fillRect(-p.radius, -p.radius, p.radius * 2, p.radius * 2);
 
-    // Gas giant bands
     if (p.bands) {
       p.bands.forEach((bandColor, idx) => {
         ctx.fillStyle = bandColor;
@@ -504,7 +699,6 @@ function renderPlanets(time, offsetX, offsetY) {
       });
     }
 
-    // Craters
     if (p.craters) {
       ctx.fillStyle = "rgba(0, 0, 0, 0.22)";
       for (const c of p.craters) {
@@ -516,7 +710,6 @@ function renderPlanets(time, offsetX, offsetY) {
 
     ctx.restore();
 
-    // Front half of ring
     if (p.hasRings) {
       ctx.save();
       ctx.rotate(p.ringTilt);
@@ -562,7 +755,6 @@ function renderAsteroids() {
     ctx.lineWidth = 1.2;
     ctx.stroke();
 
-    // Subtle surface crater
     ctx.fillStyle = "rgba(15, 23, 42, 0.35)";
     ctx.beginPath();
     ctx.arc(ast.craterOffset.x, ast.craterOffset.y, ast.craterOffset.r, 0, Math.PI * 2);
@@ -572,29 +764,198 @@ function renderAsteroids() {
   }
 }
 
-function renderPlayer() {
-  const { player, actionActive } = gameState;
+function renderPortals() {
+  for (const portal of gameState.portals) {
+    if (portal.radius <= 0.5) continue;
+    const alpha = Math.max(0, 1 - portal.life / portal.maxLife);
 
-  // Soft player aura
-  const aura = ctx.createRadialGradient(player.x, player.y, 4, player.x, player.y, player.radius * 2.2);
-  aura.addColorStop(0, actionActive ? "rgba(244, 114, 182, 0.45)" : "rgba(56, 189, 248, 0.4)");
-  aura.addColorStop(1, "rgba(0, 0, 0, 0)");
-  ctx.fillStyle = aura;
+    ctx.save();
+    ctx.translate(portal.x, portal.y);
+    ctx.rotate(portal.rotation);
+
+    const glow = ctx.createRadialGradient(0, 0, portal.radius * 0.2, 0, 0, portal.radius * 1.3);
+    glow.addColorStop(0, `rgba(255, 255, 255, ${alpha * 0.5})`);
+    glow.addColorStop(0.5, `rgba(192, 132, 252, ${alpha * 0.4})`);
+    glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, portal.radius * 1.3, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = portal.color;
+    ctx.globalAlpha = alpha;
+    ctx.lineWidth = 3;
+    ctx.setLineDash([12, 8]);
+    ctx.beginPath();
+    ctx.arc(0, 0, portal.radius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function renderParticles() {
+  for (const p of gameState.particles) {
+    const alpha = Math.max(0, 1 - p.life / p.maxLife);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size * alpha, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function renderPlayer(time) {
+  const { player } = gameState;
+
+  let scaleX = 1;
+  let scaleY = 1 - Math.abs(player.bankAmount) * 0.14;
+  let alpha = 1;
+  let bobY = 0;
+
+  if (player.animState === "idle") {
+    bobY = Math.sin(time * 3.2) * 3.2;
+  } else if (player.animState === "teleport-out") {
+    const progress = 1 - player.teleportTimer / player.teleportDurationOut;
+    scaleX = 1 + progress * 0.65;
+    scaleY = Math.max(0.05, 1 - progress * 0.95);
+    alpha = Math.max(0, 1 - progress);
+  } else if (player.animState === "teleport-in") {
+    const progress = 1 - player.teleportTimer / player.teleportDurationIn;
+    scaleX = 1.65 - progress * 0.65;
+    scaleY = 0.08 + progress * 0.92;
+    alpha = progress;
+  }
+
+  ctx.save();
+  ctx.translate(player.x, player.y + bobY);
+  ctx.rotate(player.angle);
+  ctx.scale(scaleX, scaleY);
+  ctx.globalAlpha = alpha;
+
+  // Engine glow (idle pulse vs bright movement flame)
+  const flicker = 0.85 + Math.sin(time * 42) * 0.18;
+  const idleGlow = 0.45 + 0.15 * Math.sin(time * 5);
+  const flameLength = (10 + player.thrustPower * 20) * flicker;
+
+  // Soft engine halo
+  const halo = ctx.createRadialGradient(-16, 0, 2, -16, 0, 18 + player.thrustPower * 10);
+  halo.addColorStop(0, `rgba(56, 189, 248, ${0.45 + player.thrustPower * 0.35})`);
+  halo.addColorStop(1, "rgba(0, 0, 0, 0)");
+  ctx.fillStyle = halo;
   ctx.beginPath();
-  ctx.arc(player.x, player.y, player.radius * 2.2, 0, Math.PI * 2);
+  ctx.arc(-16, 0, 18 + player.thrustPower * 10, 0, Math.PI * 2);
   ctx.fill();
 
+  // Thruster flame cone
   ctx.beginPath();
-  ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
-  ctx.fillStyle = actionActive ? "#f472b6" : player.color;
+  ctx.moveTo(-14, -6);
+  ctx.lineTo(-14 - flameLength, 0);
+  ctx.lineTo(-14, 6);
+  ctx.closePath();
+  const flameGrad = ctx.createLinearGradient(-14, 0, -14 - flameLength, 0);
+  flameGrad.addColorStop(0, "#ffffff");
+  flameGrad.addColorStop(0.4, player.isMoving ? "#38bdf8" : `rgba(56, 189, 248, ${idleGlow})`);
+  flameGrad.addColorStop(1, "rgba(244, 114, 182, 0)");
+  ctx.fillStyle = flameGrad;
   ctx.fill();
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = "#e0f2fe";
+
+  // Wings
+  ctx.fillStyle = "#1e293b";
+  ctx.strokeStyle = "#38bdf8";
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(-4, -8);
+  ctx.lineTo(-16, -20);
+  ctx.lineTo(-14, -6);
+  ctx.closePath();
+  ctx.fill();
   ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(-4, 8);
+  ctx.lineTo(-16, 20);
+  ctx.lineTo(-14, 6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Main fuselage
+  const hullGrad = ctx.createLinearGradient(20, -10, -14, 10);
+  hullGrad.addColorStop(0, "#e0f2fe");
+  hullGrad.addColorStop(0.55, "#64748b");
+  hullGrad.addColorStop(1, "#334155");
+
+  ctx.fillStyle = hullGrad;
+  ctx.strokeStyle = "#bae6fd";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(22, 0);
+  ctx.quadraticCurveTo(6, -12, -14, -9);
+  ctx.lineTo(-11, 0);
+  ctx.lineTo(-14, 9);
+  ctx.quadraticCurveTo(6, 12, 22, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Cockpit canopy with shimmer
+  const shimmer = 0.75 + 0.25 * Math.sin(time * 3.5);
+  const canopyGrad = ctx.createRadialGradient(5, -2, 1, 3, 0, 8);
+  canopyGrad.addColorStop(0, `rgba(224, 242, 254, ${shimmer})`);
+  canopyGrad.addColorStop(0.5, "#38bdf8");
+  canopyGrad.addColorStop(1, "#0369a1");
+
+  ctx.fillStyle = canopyGrad;
+  ctx.beginPath();
+  ctx.ellipse(4, 0, 7.5, 4.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Teleport flash overlay
+  if (player.animState === "teleport-out" || player.animState === "teleport-in") {
+    ctx.strokeStyle = "#f0abfc";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 22, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+  ctx.globalAlpha = 1;
+}
+
+function renderHUD() {
+  const { player } = gameState;
+  const ready = player.teleportCooldown <= 0;
+  const pct = 1 - player.teleportCooldown / player.teleportMaxCooldown;
+
+  ctx.fillStyle = "rgba(226, 232, 240, 0.8)";
+  ctx.font = "13px monospace";
+  ctx.fillText(
+    `Pos: (${Math.round(player.x)}, ${Math.round(player.y)})  State: ${player.animState.toUpperCase()}`,
+    12,
+    24
+  );
+
+  // Teleport cooldown bar
+  ctx.fillStyle = "rgba(15, 23, 42, 0.6)";
+  ctx.fillRect(12, 34, 120, 8);
+  ctx.fillStyle = ready ? "#38bdf8" : "#c084fc";
+  ctx.fillRect(12, 34, 120 * pct, 8);
+  ctx.strokeStyle = "rgba(148, 163, 184, 0.5)";
+  ctx.lineWidth = 1;
+  ctx.strokeRect(12, 34, 120, 8);
+
+  ctx.fillStyle = ready ? "#7dd3fc" : "#d8b4fe";
+  ctx.font = "11px monospace";
+  ctx.fillText(ready ? "WARP READY" : "RECHARGING", 140, 42);
 }
 
 function render() {
-  const { time, player, actionActive } = gameState;
+  const { time, player } = gameState;
   const offsetX = player.x - GAME_WIDTH / 2;
   const offsetY = player.y - GAME_HEIGHT / 2;
 
@@ -604,16 +965,10 @@ function render() {
   renderShootingStars();
   renderPlanets(time, offsetX, offsetY);
   renderAsteroids();
-  renderPlayer();
-
-  // HUD text
-  ctx.fillStyle = "rgba(226, 232, 240, 0.78)";
-  ctx.font = "13px monospace";
-  ctx.fillText(
-    `Pos: (${Math.round(player.x)}, ${Math.round(player.y)})  Action: ${actionActive ? "ON" : "OFF"}`,
-    12,
-    24
-  );
+  renderPortals();
+  renderParticles();
+  renderPlayer(time);
+  renderHUD();
 }
 
 function gameLoop(timestamp) {
