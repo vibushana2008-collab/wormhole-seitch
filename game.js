@@ -20,7 +20,18 @@ const PREVENT_DEFAULT_KEYS = new Set([
   "ArrowLeft",
   "ArrowRight",
   "Space",
+  "Tab",
 ]);
+
+function getCanvasCoords(event) {
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = canvas.width / rect.width;
+  const scaleY = canvas.height / rect.height;
+  return {
+    x: (event.clientX - rect.left) * scaleX,
+    y: (event.clientY - rect.top) * scaleY,
+  };
+}
 
 function setupInput() {
   window.addEventListener("keydown", (event) => {
@@ -36,6 +47,24 @@ function setupInput() {
     if (event.code === "KeyR") {
       resetGame();
     }
+
+    // Wormhole keyboard selection (1-4, Tab to cycle, Enter to jump)
+    if (!wasPressed && !gameState.gameOver && gameState.wormholes) {
+      const digitMap = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3 };
+      if (event.code in digitMap) {
+        const idx = digitMap[event.code];
+        if (idx < gameState.wormholes.length) {
+          gameState.selectedWormholeIndex = idx;
+          enterWormhole(gameState.wormholes[idx]);
+        }
+      } else if (event.code === "Tab") {
+        gameState.selectedWormholeIndex =
+          (gameState.selectedWormholeIndex + 1) % gameState.wormholes.length;
+      } else if (event.code === "Enter") {
+        const selected = gameState.wormholes[gameState.selectedWormholeIndex];
+        if (selected) enterWormhole(selected);
+      }
+    }
   });
 
   window.addEventListener("keyup", (event) => {
@@ -46,6 +75,36 @@ function setupInput() {
     for (const code of Object.keys(keys)) {
       keys[code] = false;
     }
+  });
+
+  // Mouse click to select & jump into a wormhole
+  canvas.addEventListener("click", (event) => {
+    if (gameState.gameOver || !gameState.wormholes) return;
+    const { x, y } = getCanvasCoords(event);
+    for (let i = 0; i < gameState.wormholes.length; i++) {
+      const w = gameState.wormholes[i];
+      if (Math.hypot(x - w.x, y - w.y) <= w.radius + 16) {
+        gameState.selectedWormholeIndex = i;
+        enterWormhole(w);
+        break;
+      }
+    }
+  });
+
+  // Hover highlight
+  canvas.addEventListener("mousemove", (event) => {
+    if (!gameState.wormholes) return;
+    const { x, y } = getCanvasCoords(event);
+    let hovering = false;
+    for (let i = 0; i < gameState.wormholes.length; i++) {
+      const w = gameState.wormholes[i];
+      if (Math.hypot(x - w.x, y - w.y) <= w.radius + 16) {
+        gameState.selectedWormholeIndex = i;
+        hovering = true;
+        break;
+      }
+    }
+    canvas.style.cursor = hovering ? "pointer" : "default";
   });
 }
 
@@ -382,6 +441,7 @@ function resetGame() {
     stars: createStars(),
     planets: createPlanets(),
     wormholes: createWormholes(),
+    selectedWormholeIndex: 0,
     asteroids: createAsteroids(11),
     shootingStars: [],
     shootingStarTimer: randomRange(1.5, 4.0),
@@ -635,6 +695,60 @@ function updatePlayer(dt) {
   }
 }
 
+function enterWormhole(w) {
+  const { player, wormholes } = gameState;
+  const isTeleporting =
+    player.animState === "teleport-out" || player.animState === "teleport-in";
+  if (gameState.gameOver || isTeleporting || w.cooldown > 0) return;
+
+  const target = wormholes.find((other) => other.id === w.pairId);
+  if (!target) return;
+
+  const state = WORMHOLE_STATES[w.stateIndex];
+  const safe = isWormholeSafe(w);
+  w.cooldown = 1.1;
+  target.cooldown = 1.1;
+
+  if (safe) {
+    gameState.streak += 1;
+    const points = 100 * gameState.streak;
+    gameState.score += points;
+    gameState.screenFlash = 0.28;
+    gameState.screenFlashColor = "#34d399";
+    showFeedback(`SAFE JUMP! +${points}`, "#34d399");
+  } else {
+    gameState.shields = Math.max(0, gameState.shields - 1);
+    gameState.streak = 0;
+    gameState.screenFlash = 0.45;
+    gameState.screenFlashColor = "#f43f5e";
+    if (gameState.shields <= 0) {
+      gameState.gameOver = true;
+      showFeedback("SHIELDS DEPLETED — PRESS R", "#f43f5e");
+    } else {
+      showFeedback(
+        state.isWarning ? "WARNING PORTAL! -1 SHIELD" : "WRONG INDICATOR! -1 SHIELD",
+        "#f43f5e"
+      );
+    }
+  }
+
+  player.teleportOrigin = { x: player.x, y: player.y };
+  player.teleportTarget = { x: target.x, y: target.y };
+  player.animState = "teleport-out";
+  player.teleportTimer = player.teleportDurationOut;
+
+  spawnPortal(w.x, w.y, safe ? state.color : "#f43f5e");
+  spawnParticles(w.x, w.y, 18, {
+    minSpeed: 50,
+    maxSpeed: 180,
+    minSize: 2,
+    maxSize: 4.5,
+    minLife: 0.25,
+    maxLife: 0.55,
+    colors: safe ? [state.color, state.secondaryColor, "#ffffff"] : ["#f43f5e", "#fb7185", "#ffffff"],
+  });
+}
+
 function updateWormholes(dt) {
   const { player, wormholes, safeRule } = gameState;
 
@@ -686,51 +800,7 @@ function updateWormholes(dt) {
 
     const dist = Math.hypot(player.x - w.x, player.y - w.y);
     if (dist < w.radius * 0.72) {
-      const target = wormholes.find((other) => other.id === w.pairId);
-      if (!target) continue;
-
-      const safe = isWormholeSafe(w);
-      w.cooldown = 1.1;
-      target.cooldown = 1.1;
-
-      if (safe) {
-        gameState.streak += 1;
-        const points = 100 * gameState.streak;
-        gameState.score += points;
-        gameState.screenFlash = 0.28;
-        gameState.screenFlashColor = "#34d399";
-        showFeedback(`SAFE JUMP! +${points}`, "#34d399");
-      } else {
-        gameState.shields = Math.max(0, gameState.shields - 1);
-        gameState.streak = 0;
-        gameState.screenFlash = 0.45;
-        gameState.screenFlashColor = "#f43f5e";
-        if (gameState.shields <= 0) {
-          gameState.gameOver = true;
-          showFeedback("SHIELDS DEPLETED — PRESS R", "#f43f5e");
-        } else {
-          showFeedback(
-            state.isWarning ? "WARNING PORTAL! -1 SHIELD" : "WRONG INDICATOR! -1 SHIELD",
-            "#f43f5e"
-          );
-        }
-      }
-
-      player.teleportOrigin = { x: player.x, y: player.y };
-      player.teleportTarget = { x: target.x, y: target.y };
-      player.animState = "teleport-out";
-      player.teleportTimer = player.teleportDurationOut;
-
-      spawnPortal(w.x, w.y, safe ? state.color : "#f43f5e");
-      spawnParticles(w.x, w.y, 18, {
-        minSpeed: 50,
-        maxSpeed: 180,
-        minSize: 2,
-        maxSize: 4.5,
-        minLife: 0.25,
-        maxLife: 0.55,
-        colors: safe ? [state.color, state.secondaryColor, "#ffffff"] : ["#f43f5e", "#fb7185", "#ffffff"],
-      });
+      enterWormhole(w);
     }
   }
 }
@@ -1055,7 +1125,9 @@ function renderAsteroids() {
 }
 
 function renderWormholes(time) {
-  for (const w of gameState.wormholes) {
+  for (let idx = 0; idx < gameState.wormholes.length; idx++) {
+    const w = gameState.wormholes[idx];
+    const isSelected = idx === gameState.selectedWormholeIndex;
     const state = WORMHOLE_STATES[w.stateIndex];
     const isAboutToChange = w.cycleTimer <= 1.8;
     const warningActive = state.isWarning || isAboutToChange;
@@ -1066,6 +1138,35 @@ function renderWormholes(time) {
 
     ctx.save();
     ctx.translate(w.x, w.y);
+
+    // Selection reticle around the currently targeted wormhole
+    if (isSelected) {
+      const box = r * 1.48 + Math.sin(time * 6) * 2.5;
+      const corner = 12;
+      ctx.save();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 2;
+      ctx.globalAlpha = 0.9;
+      ctx.beginPath();
+      // Top-left
+      ctx.moveTo(-box, -box + corner);
+      ctx.lineTo(-box, -box);
+      ctx.lineTo(-box + corner, -box);
+      // Top-right
+      ctx.moveTo(box - corner, -box);
+      ctx.lineTo(box, -box);
+      ctx.lineTo(box, -box + corner);
+      // Bottom-right
+      ctx.moveTo(box, box - corner);
+      ctx.lineTo(box, box);
+      ctx.lineTo(box - corner, box);
+      // Bottom-left
+      ctx.moveTo(-box + corner, box);
+      ctx.lineTo(-box, box);
+      ctx.lineTo(-box, box - corner);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // Expanding warning pulse ring when warning or shifting soon
     if (warningActive) {
@@ -1176,12 +1277,12 @@ function renderWormholes(time) {
       );
     }
 
-    // Bottom indicator badge: ID, channel number, and countdown
+    // Bottom indicator badge: key shortcut, ID, channel number, and countdown
     ctx.globalAlpha = 0.95;
     ctx.fillStyle = state.color;
     ctx.font = "bold 11px monospace";
     const countdown = Math.ceil(w.cycleTimer);
-    ctx.fillText(`${w.id} #${w.channel} [${countdown}s]`, 0, r + 22);
+    ctx.fillText(`[${idx + 1}] ${w.id} #${w.channel} (${countdown}s)`, 0, r + 22);
 
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
